@@ -29,7 +29,7 @@
     "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589",
     "scripts/bootstrap.py": "ac41d03cb5db7540e82c839570e5d10d14567c71e45ff3ff0321ad6317fef8db"
   },
-  "adaptation": "Reuse original Gold/testkit/native/scoring/report runtime. Public workflow only improves existing B and replays tests on locked B; no external application evaluation entrypoint. Original cli.py is retained as an internal execution library behind the B-only adapter.",
+  "adaptation": "Directly reuse original Gold producer, production reference, schema, testkit, native, scoring and report tools. Adapt only existing-B context/gates and B-only execution boundary; no external application evaluation workflow.",
   "adapted_files": {
     "scripts/visual_diff.py": {
       "source_sha256": "c89a026cb20149916b1e990195173e44a6764bc661a01e4003d707bf223fb8b5",
@@ -63,6 +63,14 @@
     "tests/test_bootstrap_plugins.py": {
       "source_sha256": "241da0c97621b6d21d686ad85e7b0ed7dc13fc96b490760cab13635147a8df8c",
       "changes": "Reuse original PluginTests class verbatim; omit unrelated reverse-engineering tests and use project pytest pythonpath."
+    },
+    "scripts/benchmark_gold.py": {
+      "source_sha256": "dc08393f8e317f0fd956722b251d3426d60fbb259b3344ef22dba6a7d2039f11",
+      "changes": "Copy original Gold producer and CLI. Replace A/replication project context with existing-B readiness, point plan materials to B contracts, remove external candidate run parameter, and recheck B after execution. Metric engine and testkit stay unchanged."
+    },
+    "references/benchmark-gold.md": {
+      "source_sha256": "5b7923615eb2798fb8941b9112cece698f793fbdaebcdf894430303ca6489217",
+      "changes": "Copy original Gold production reference; adapt project context and direct commands to locked existing B, remove A/C execution phases, make freeze/export optional, finish after B replay."
     }
   }
 }

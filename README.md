@@ -24,7 +24,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 - 可测性调查、AX 改造、持久化接口、回归验证及测试交付流程。
 - `ax_audit.py`：分析已有 AX 快照中的定位与观测风险，保留采集范围边界。
 - `readiness.py`：校验契约与验证证据，绑定源码、构建和文件摘要；锁版过期时拒绝生产正式 Gold。
-- `benchmark_gold.py`：直接以 B 为依据生产、验证、冻结、导出 Gold，无旧 A/B 对齐门禁。
+- `benchmark_gold.py` 和 [Benchmark Gold reference](references/benchmark-gold.md)：直接复制原 Skill，仅适配现成 B 的配置与锁版门禁；保留原 plan/generate/validate/ui-checks/run/check/status/reset-reference/freeze/export 流程、用例格式和 testkit。
 - `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
 - 原 Skill 工具：AX/键鼠、截图、进程隔离、pytest、Gold、S1/U1/U2、报告器，以及补入的 `visual_diff.py`、`install_d4_tools.sh`；具体用法见 [工具清单](references/tools.md)。
 - [AX/CUA 工具](references/ax-cua-tools.md)：原生 AX、Computer Use 插件或宿主 UI 工具、前后截图取证及正式 pytest 操作路径；原 `bootstrap.py` 已直接内嵌。

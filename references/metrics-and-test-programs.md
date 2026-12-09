@@ -1,6 +1,6 @@
 # 我们的指标与测试程序
 
-本页集中说明测试目标与程序形态。指标口径、用例格式、F2 依赖、数据读取边界与 testkit 直接沿用原 `replicate-macos-app`，详细格式见直接复用的 [Gold 用例格式与指标细则](benchmark-gold-spec.md) 和 [D4 指标说明](d4-metric.md)。
+本页集中说明测试目标与程序形态。实际生产流程直接复制 [原 Benchmark Gold reference](benchmark-gold.md)；指标口径、用例格式、F2 依赖、数据读取边界与 testkit 沿用原 `replicate-macos-app`，详细格式见直接复用的 [Gold 用例格式与指标细则](benchmark-gold-spec.md) 和 [D4 指标说明](d4-metric.md)。
 
 本 Skill 生成的测试程序用于后续对复刻软件 C 的测试；本次执行只负责改造 B、生成程序和 Gold，并证明程序在 B 上能够真实回放通过。
 
@@ -19,7 +19,7 @@
 
 不是每条用例都同时计算八项：F1/F2/D1/D3/D4 是五套独立业务/数据用例；S1/U1/U2 通过相关用例的 UI 检查点采集。原 Skill 的六态、隔离执行、全局语义去重及 F1→F2 失效规则继续使用。
 
-默认数量沿用 100/40/40/40/40；按软件实际能力调整时提供全部五项的正整数 minimums 和非空 minimums_reason。不能用改样本名、重复断言或新增无关功能凑数；不适用的指标如实说明。当前格式没有零项不适用槽，完整包限制见 [Gold 流程](gold.md)。
+默认数量沿用 100/40/40/40/40；按软件实际能力调整时提供全部五项的正整数 minimums 和非空 minimums_reason。不能用改样本名、重复断言或新增无关功能凑数；不适用的指标如实说明。当前格式没有零项不适用槽，完整包限制见 [Gold 流程](benchmark-gold.md)。
 
 ## 测试程序具体是什么
 

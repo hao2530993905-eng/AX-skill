@@ -2,7 +2,7 @@
 
 本页直接复用原 replicate-macos-app 的同名 reference；仅调整 B 接入、文件绑定和命令范围。
 
-本页定义 v2 `metric-cases` Benchmark Gold 的唯一目录结构、JSON 契约、去重与失效规则、UI 检查格式与测试工具集；生产流程见 [Benchmark Gold](gold.md)，评测命令见 [评测与报告](gold.md)。完整命令参数与输入 JSON 摘要见 `benchmark_gold.py <子命令> --help`。
+本页定义 v2 `metric-cases` Benchmark Gold 的唯一目录结构、JSON 契约、去重与失效规则、UI 检查格式与测试工具集；生产流程见 [Benchmark Gold](benchmark-gold.md)，评测命令见 [评测与报告](benchmark-gold.md)。完整命令参数与输入 JSON 摘要见 `benchmark_gold.py <子命令> --help`。
 
 ## 包结构与 `manifest.json`（Schema v2）
 

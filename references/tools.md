@@ -18,7 +18,7 @@
 | 图像测量/差异 | scripts/visual_diff.py、common.py | 直接复用原图像实现和 common.py；命令适配为 B 截图诊断，移除旧 A/B AX 对齐入口 |
 | D4 安装工具 | scripts/install_d4_tools.sh | 复用原安装流程和解析包清单；改为独立状态目录，移除旧项目绑定命令 |
 
-本 Skill 的 `benchmark_gold.py` 和 `harness.py` 是薄适配入口，内部调用上述原工具；`readiness.py`、`contracts.py`、`ax_audit.py` 补充现成 B 的契约、证据绑定和 AX 风险检查。旧 A→B 复刻阶段不作为此项目的前提。
+`benchmark_gold.py` 直接复制原 Skill 脚本，仅替换现成 B 的上下文与门禁，保留原 CLI、生成、验证、UI 合并、状态与版本逻辑；`harness.py` 为原回放工具的 B 适配入口。`readiness.py`、`contracts.py`、`ax_audit.py` 补充现成 B 的契约、证据绑定和 AX 风险检查。旧 A→B 复刻阶段不作为此项目的前提。
 
 ## 环境与原生 AX
 

@@ -27,7 +27,7 @@ description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，�
 | 调查 | 构建并隔离运行 B；盘点功能、流程、AX 状态、保存格式和已有接口；区分已验证、未核实、缺陷与不适用项 | [调查与范围](references/discovery.md)、[环境](references/environment.md) |
 | 契约与改造 | 按真实功能补名称、角色、分区、内容、状态和动作；完善公开数据接口；维护契约与能力清单 | [AX](references/ax.md)、[数据接口](references/data.md)、[文件格式](references/contracts.md) |
 | 验证与锁版 | 实际验证 AX 操作、UI 保存与磁盘读取一致、关闭重开、交互反馈和回归；证据绑定当前构建、源码、契约；`readiness.py lock` 通过 | [验证与门槛](references/verification.md) |
-| 测试生成与 B 回放 | 设计并实现独立用例；在锁定 B 上逐指标真实执行、断言并采集 AX/PNG/反馈；纳入用例全部通过，交付测试、Gold 与证据后结束 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
+| 测试生成与 B 回放 | 设计并实现独立用例；在锁定 B 上逐指标真实执行、断言并采集 AX/PNG/反馈；纳入用例全部通过，交付测试、Gold 与证据后结束 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/benchmark-gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
 
 ## 工具入口
 
@@ -53,4 +53,4 @@ python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR"
 
 完整目标是 F1/F2/D1/D3/D4 与 S1/U1/U2。直接沿用原 Skill 的默认最低数量：**F1 ≥100，F2 ≥40，D1 ≥40，D3 ≥40，D4 ≥40，合计至少 260 条独立用例**。S1/U1/U2 通过业务用例的 UI 检查点覆盖，原 Skill 未规定三者各自的独立最低条数。完整交付须满足当前 minimums 并在 B 上真实通过；数量不足时保留为部分结果。
 
-数量按实际能力设计，禁止凑数、重复或虚构功能。沿用原 Skill 的调整机制：minimums 必须提供全部五项正整数，偏离默认值须填写非空 minimums_reason；某指标确实不适用时如实交付部分结果并说明格式限制，不能填入空断言或无意义用例宣称八项完成。详细规则见 [指标与测试程序](references/metrics-and-test-programs.md)、[Gold 流程](references/gold.md) 和 [minimums 格式](references/benchmark-gold-spec.md)。
+数量按实际能力设计，禁止凑数、重复或虚构功能。沿用原 Skill 的调整机制：minimums 必须提供全部五项正整数，偏离默认值须填写非空 minimums_reason；某指标确实不适用时如实交付部分结果并说明格式限制，不能填入空断言或无意义用例宣称八项完成。详细规则见 [指标与测试程序](references/metrics-and-test-programs.md)、[Gold 流程](references/benchmark-gold.md) 和 [minimums 格式](references/benchmark-gold-spec.md)。

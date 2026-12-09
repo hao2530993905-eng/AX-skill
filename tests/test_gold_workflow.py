@@ -163,6 +163,45 @@ def test_single_validated_metric_replays_on_b_without_freeze(project):
     assert replay["candidate_relation"]["reference_b"] is True
 
 
+def test_original_plan_status_and_diagnostic_run_are_reused_on_b(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    app = readiness.config(project)["reference"]
+    planned = cli("benchmark_gold.py", "plan", project, "--metric", "F1", "--reference", app)
+    assert planned["status"] == "planned"
+    assert planned["default_minimums"]["F1"] == 100
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    status = cli("benchmark_gold.py", "status", project)
+    assert status["metrics"]["F1"]["status"] == "draft"
+    run = cli("benchmark_gold.py", "run", project, "--metric", "F1", "--inspect-draft")
+    assert run["business"]["status"] == "passed"
+    # A successful diagnostic run must not grant formal validation status.
+    status = cli("benchmark_gold.py", "status", project)
+    assert status["metrics"]["F1"]["status"] == "draft"
+
+
+def test_original_ui_merge_command_preserves_other_checkpoints(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    for check_id, case_id in (("UI_CREATE", "F1_CREATE"), ("UI_CLEAR", "F1_CLEAR")):
+        document = project / f"inputs/{check_id}.json"
+        write_json(document, {"checks": [{"id": check_id, "case_id": case_id, "metric": "F1",
+                                           "ax": "evidence/body.ax.json"}]})
+        cli("benchmark_gold.py", "ui-checks", project, document, "--metric", "F1", "--merge")
+    assert {c["id"] for c in read_json(project / "benchmark_gold/ui_checks.json")["checks"]} == {"UI_CREATE", "UI_CLEAR"}
+
+
+def test_original_gold_cli_cannot_switch_reference_or_run_an_external_app(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    result = cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1",
+                 "--reference", "/unrelated.app", success=False)
+    assert "锁定 B" in result.stderr
+    result = cli("benchmark_gold.py", "run", project, "--candidate", "/unrelated.app", success=False)
+    assert "unrecognized arguments" in result.stderr
+
+
 def test_gold_cannot_be_generated_without_lock(project):
     make_inputs(project)
     result = cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1", success=False)
