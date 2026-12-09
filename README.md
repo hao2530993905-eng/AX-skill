@@ -27,6 +27,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 - `benchmark_gold.py`：直接以 B 为依据生产、验证、冻结、导出 Gold，无旧 A/B 对齐门禁。
 - `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
 - 原 Skill 工具：AX/键鼠、截图、进程隔离、pytest、Gold、S1/U1/U2、报告器，以及补入的 `visual_diff.py`、`install_d4_tools.sh`；具体用法见 [工具清单](references/tools.md)。
+- [AX/CUA 工具](references/ax-cua-tools.md)：原生 AX、Computer Use 插件或宿主 UI 工具、前后截图取证及正式 pytest 操作路径；原 `bootstrap.py` 已直接内嵌。
 
 ## 环境与验证
 

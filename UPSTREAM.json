@@ -26,7 +26,8 @@
     "scripts/benchmark_harness/testkit/verifier_helpers.py": "2f299fc000bbbd9b3ea2ecb459c8ad0e709fb14ca51265260a797be74678d889",
     "scripts/benchmark_harness/ui_scoring.py": "1e8911260f4adb955943f7600e2f59ca7929461e560a149435bd523b62c8e3d9",
     "scripts/common.py": "18074b89014046263a2ef6ed0112c4aca51efea37c8a0ddb8d41b09a67a34fdd",
-    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589"
+    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589",
+    "scripts/bootstrap.py": "ac41d03cb5db7540e82c839570e5d10d14567c71e45ff3ff0321ad6317fef8db"
   },
   "adaptation": "Reuse original Gold/testkit/native/scoring/report runtime. Public workflow only improves existing B and replays tests on locked B; no external application evaluation entrypoint. Original cli.py is retained as an internal execution library behind the B-only adapter.",
   "adapted_files": {
@@ -45,6 +46,23 @@
     "references/d4-metric.md": {
       "source_sha256": "77d162b991129f6a3e00a250708aa6af16334c94da28e50e3a0a87fb7b3976ae",
       "changes": "Reuse D4 definitions, comparisons and parser mapping; adapt environment path and B execution commands."
+    },
+    "references/ax-cua-tools.md": {
+      "source_files": [
+        "references/environment.md",
+        "references/exploration.md",
+        "references/macos-craft.md"
+      ],
+      "source_sha256": {
+        "references/environment.md": "68e2732ce6090d431ba2f3f49a99c764496d547bb656d6abec98fab047dc6c12",
+        "references/exploration.md": "87b3cea9ac58d9f855b763fe317028181c743a6373b90ba2d23589d0c8a262a8",
+        "references/macos-craft.md": "9a1bf4c5c502bee7b9ecff8c5afd47ecc877e971e5316cc19051bed3f2d75c68"
+      },
+      "changes": "Reuse original AX/native screenshot/Computer Use preparation, session checks and before/after evidence workflow; adapt target to existing B and standalone entrypoints."
+    },
+    "tests/test_bootstrap_plugins.py": {
+      "source_sha256": "241da0c97621b6d21d686ad85e7b0ed7dc13fc96b490760cab13635147a8df8c",
+      "changes": "Reuse original PluginTests class verbatim; omit unrelated reverse-engineering tests and use project pytest pythonpath."
     }
   }
 }

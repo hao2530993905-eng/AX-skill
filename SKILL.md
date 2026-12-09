@@ -31,7 +31,7 @@ description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，�
 
 ## 工具入口
 
-`SKILL_DIR` 为此文件所在目录；`PROJECT_DIR` 为本次改造证据与 Gold 的独立工作目录；`SOURCE_DIR` 为 B 源码；`APP_B` 为构建后的 B。使用绝对路径。原 Skill 的 AX/键鼠、截图、进程隔离、pytest、Gold、UI 评分与报告工具已内嵌，另包含截图测量和 D4 安装工具；入口、用途与迁移范围见 [工具清单](references/tools.md)。无需安装旧 Skill。
+`SKILL_DIR` 为此文件所在目录；`PROJECT_DIR` 为本次改造证据与 Gold 的独立工作目录；`SOURCE_DIR` 为 B 源码；`APP_B` 为构建后的 B。使用绝对路径。原 Skill 的 AX/键鼠、截图、进程隔离、pytest、Gold、UI 评分与报告工具已内嵌，另包含截图测量和 D4 安装工具；入口、用途与迁移范围见 [工具清单](references/tools.md)。开始桌面操作前按 [原 Skill 的 AX/CUA 工具](references/ax-cua-tools.md) 检查原生 AX 与当前宿主 Computer Use 会话，并复用原 bootstrap.py 准备工具。无需安装旧 Skill。
 
 ```bash
 python3 "$SKILL_DIR/scripts/readiness.py" init "$PROJECT_DIR" \
@@ -51,4 +51,6 @@ python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR"
 
 交付改造源码、构建方法与可运行应用；能力清单和问题处理记录；公开 AX/数据接口契约与调用说明；可执行测试源码、前置样例和依赖；绑定版本的 Gold、B 上真实通过记录和回放命令。明确分别报告“改造与验证”“各指标在 B 上的回放结果”“未覆盖范围”，不得用 Skill 自测通过代替目标应用的验收。冻结、导出是可选的交付封装，不增加后续执行阶段。
 
-完整目标是 F1/F2/D1/D3/D4 与 S1/U1/U2。数量按实际能力设计，禁止凑数、重复或虚构功能。运行器保留旧格式的五套业务指标和正整数最低数量约束；某指标确实不适用时如实交付部分结果并说明格式限制，不能填入空断言或无意义用例宣称八项完成。
+完整目标是 F1/F2/D1/D3/D4 与 S1/U1/U2。直接沿用原 Skill 的默认最低数量：**F1 ≥100，F2 ≥40，D1 ≥40，D3 ≥40，D4 ≥40，合计至少 260 条独立用例**。S1/U1/U2 通过业务用例的 UI 检查点覆盖，原 Skill 未规定三者各自的独立最低条数。完整交付须满足当前 minimums 并在 B 上真实通过；数量不足时保留为部分结果。
+
+数量按实际能力设计，禁止凑数、重复或虚构功能。沿用原 Skill 的调整机制：minimums 必须提供全部五项正整数，偏离默认值须填写非空 minimums_reason；某指标确实不适用时如实交付部分结果并说明格式限制，不能填入空断言或无意义用例宣称八项完成。详细规则见 [指标与测试程序](references/metrics-and-test-programs.md)、[Gold 流程](references/gold.md) 和 [minimums 格式](references/benchmark-gold-spec.md)。

@@ -2,6 +2,8 @@
 
 基线平台为 macOS，真实 GUI 测试需要登录且未锁定的桌面。运行器自带 Swift AX/输入/进程/环境辅助源码；需要 Xcode Command Line Tools。文档与 JSON 工具不需要这些 GUI 权限。
 
+AX、Computer Use/CUA、原生窗口截图和插件准备直接沿用原 Skill，实际入口、会话检查和前后取证见 [AX/CUA 工具](ax-cua-tools.md)。`scripts/bootstrap.py` 按原样内嵌；`--check` 离线只读检查，`--install` 按需准备 Computer Use 插件。插件安装状态与当前会话可用状态分别核实。
+
 ```bash
 python3 -m venv /absolute/path/to/environment
 /absolute/path/to/environment/bin/pip install -e "${SKILL_DIR}[blackbox]"

@@ -7,6 +7,8 @@
 | 原工具/模块 | 在本 Skill 中的位置 | 用途与复用方式 |
 | --- | --- | --- |
 | AX 原生工具 | scripts/benchmark_harness/native/ax.swift | 原样复用，采集 macOS AX、执行 AX 动作、设置值、键鼠输入和导航 |
+| CUA / Computer Use | 原 Skill 使用的 Computer Use 插件或宿主自带 UI 工具 | 复用其桌面操作路径，补充 AX 未覆盖的自绘、画布、拖拽和视觉交互；由当前宿主会话提供 |
+| 插件与环境准备 | scripts/bootstrap.py | 原样复用 --check 和 --install；离线检查与 Computer Use 安装/启用提示，详见 [AX/CUA 工具](ax-cua-tools.md) |
 | 键鼠辅助程序 | native/input.swift、testkit/verifier_helpers.py | 原样复用，正常键盘/鼠标事件、窗口与截图工具 |
 | 进程和环境工具 | native/process.swift、native/environment.swift、macos.py | 原样复用，独立启动/清理实例、环境和权限检查、原生工具编译 |
 | pytest testkit | testkit/plugin.py、ax_helpers.py、gold_bridge.py、metric_plugin.py | 原样复用，隔离 fixtures、AXHelper、当前应用路径、检查点采证和结果记录 |
@@ -19,6 +21,8 @@
 本 Skill 的 `benchmark_gold.py` 和 `harness.py` 是薄适配入口，内部调用上述原工具；`readiness.py`、`contracts.py`、`ax_audit.py` 补充现成 B 的契约、证据绑定和 AX 风险检查。旧 A→B 复刻阶段不作为此项目的前提。
 
 ## 环境与原生 AX
+
+原 Skill 的完整 AX/CUA 路径、当前会话检查、动作列表和前后取证见 [AX/CUA 工具](ax-cua-tools.md)。CUA 依赖宿主，内嵌的是原 Skill 的准备脚本与原生操作工具，不能用安装记录代替活动会话验证。
 
 ```bash
 python3 "$SKILL_DIR/scripts/harness.py" doctor --cache "$PROJECT_DIR/.harness/bin"
