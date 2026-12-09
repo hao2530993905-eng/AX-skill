@@ -8,7 +8,7 @@
   .ax-skill/reference-lock.json    # lock 生成；不可手工伪造
   contracts/ax-contract.json
   data-interfaces.json
-  public-contract.md              # 给 C 的调用说明、AX 规则与版本要求
+  public-contract.md              # 公开调用说明、AX 规则与版本要求
   testability/inventory.json
   testability/verification.json
   evidence/                      # 真实 AX、PNG、命令、返回值、保存及回归证据
@@ -44,7 +44,7 @@
 
 ## 公开数据接口
 
-以下只展示一个 CLI 读取入口。`parameters`、`returns` 用对象声明字段、类型、必填、缺省值和顺序等；复杂类型写完整 JSON Schema 或链接项目内的公开 schema。实际入口应从候选 `.app` 的 Info.plist 发现可执行文件，`APP_EXECUTABLE` 是文档占位符。
+以下只展示一个 CLI 读取入口。`parameters`、`returns` 用对象声明字段、类型、必填、缺省值和顺序等；复杂类型写完整 JSON Schema 或链接项目内的公开 schema。实际入口应从运行时 app_path 所指应用的 Info.plist 发现可执行文件，APP_EXECUTABLE 是文档占位符。
 
 ```json
 {

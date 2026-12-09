@@ -1,6 +1,6 @@
 interface:
   display_name: "软件 AX 与接口完善"
   short_description: "完善现成开源软件的 AX 与持久化数据接口，生成并验证可复用测试与 Gold"
-  default_prompt: "使用 $software-ax-interface 完善这个开源软件的 AX 和公开数据接口，在改造后的 B 上验证并生成测试与 Gold。"
+  default_prompt: "使用 $software-ax-interface 完善这个开源软件的 AX 与公开数据接口，生成测试程序与 Gold，并在 B 上真实回放通过后交付。"
 policy:
   allow_implicit_invocation: true

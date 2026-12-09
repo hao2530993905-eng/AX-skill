@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "software-ax-interface-skill"
-version = "0.1.0"
+version = "0.2.0"
 description = "Normalize existing macOS software AX and persisted-data contracts, then produce B-based Gold"
 requires-python = ">=3.11"
 readme = "README.md"

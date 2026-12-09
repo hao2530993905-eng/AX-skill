@@ -1,6 +1,6 @@
 # 软件 AX 与接口完善 Skill
 
-对现成开源 macOS 软件 **B** 做可测性改造：调查实际能力，完善 AX 与公开数据接口，验证并锁版，然后生成 F1/F2/D1/D3/D4 与 S1/U1/U2 的测试和 Gold，供后续复刻软件 **C** 接受评测。无需原版软件 A。
+对现成开源 macOS 软件 **B** 做可测性改造：调查实际能力，完善 AX 与公开数据接口，验证并锁版，然后生成 F1/F2/D1/D3/D4 与 S1/U1/U2 的测试和 Gold。**测试在 B 上真实回放通过并交付证据后结束**。这些测试程序用于后续对复刻软件 C 的测试。无需原版软件 A。
 
 入口是 [SKILL.md](SKILL.md)。适用原生、Electron、WebView 和自绘界面；数据可以存储在数据库、文档文件或文档包中。
 
@@ -13,17 +13,20 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 
 向支持本地 Skill 的 Codex 提供 B 的源码目录、构建方法、应用路径和工作目录，例如：
 
-> 使用 $software-ax-interface 调查并改造这个软件的 AX 与公开数据接口，保留其实际业务行为，完成验证后在 B 上生成并验证八项指标的测试与 Gold。源码在……，应用在……，测试工作目录在……。
+> 使用 $software-ax-interface 调查并完善这个软件的 AX 与公开数据接口，生成八项指标的测试程序与 Gold，在 B 上真实回放通过后交付。源码在……，应用在……，测试工作目录在……。
 
 只调查、只改造或继续现有 Gold 工作时，也可明确指定阶段。Skill 会按需要加载参考文档。
 
 ## 包含内容
 
-- 可测性调查、AX 改造、持久化接口、回归验证和 B → C 契约交付流程。
+- [指标与测试程序](references/metrics-and-test-programs.md)：八项指标分别验证什么，pytest 测试的结构、实际代码示例和通过条件。
+- [AX 与数据接口定义](references/ax-and-data-interfaces.md)：两种接口各自暴露什么、如何使用、持久化与未保存状态的区别。
+- 可测性调查、AX 改造、持久化接口、回归验证及测试交付流程。
 - `ax_audit.py`：分析已有 AX 快照中的定位与观测风险，保留采集范围边界。
 - `readiness.py`：校验契约与验证证据，绑定源码、构建和文件摘要；锁版过期时拒绝生产正式 Gold。
 - `benchmark_gold.py`：直接以 B 为依据生产、验证、冻结、导出 Gold，无旧 A/B 对齐门禁。
-- `harness.py` 与内嵌 `benchmark_harness`：隔离 pytest 回放、AX/键鼠辅助程序、S1/U1/U2 评分及 HTML 报告。评测 C 必须显式提供 `--candidate`。
+- `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
+- 原 Skill 工具：AX/键鼠、截图、进程隔离、pytest、Gold、S1/U1/U2、报告器，以及补入的 `visual_diff.py`、`install_d4_tools.sh`；具体用法见 [工具清单](references/tools.md)。
 
 ## 环境与验证
 
@@ -41,6 +44,6 @@ LPIPS 是可选依赖，完整三指标 U2 可安装 `.[visual]`；缺失时报�
 
 ## 来源与许可
 
-基于 MIT 许可的 `replicate-macos-app` 派生。保留其 `benchmark_harness` 0.2.0 运行组件及原始版权，来源文件摘要见 [UPSTREAM.json](UPSTREAM.json)，许可见 [LICENSE](LICENSE)。本项目新增面向现成 B 的工作流、契约检查、AX 审计、锁版门槛和 Gold 入口；无需原 Skill 安装目录。兼容字段 `original_a` 为空，不构成 A 的依赖。
+基于 MIT 许可的 `replicate-macos-app` 派生。保留其可复用工具及原始版权，来源文件摘要与适配说明见 [UPSTREAM.json](UPSTREAM.json)，许可见 [LICENSE](LICENSE)。原有 A→B 复刻编排和外部应用评测入口不作为本 Skill 的工作流程；工具均直接用于现成 B 的调查、改造验证、测试生产与回放。无需原 Skill 安装目录。
 
 旧格式要求五套业务指标最低数量为正整数，默认 100/40/40/40/40；可用带理由的自定义数量。无适用能力的指标必须如实说明并交付部分包，不得以填充用例凑成完整结果。

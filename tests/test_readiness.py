@@ -117,6 +117,13 @@ def test_source_symlink_escape_rejected(tmp_path):
         readiness.source_digest(source, ["link.py"])
 
 
-def test_harness_requires_explicit_candidate():
-    result = subprocess.run([sys.executable, str(SCRIPTS / "harness.py"), "test", "--gold", "/unused"], capture_output=True, text=True)
-    assert result.returncode == 2 and "--candidate" in result.stderr
+def test_b_replay_rejects_external_application_override(project):
+    result = subprocess.run([sys.executable, str(SCRIPTS / "harness.py"), "replay", str(project),
+                             "--candidate", "/unrelated.app"], capture_output=True, text=True)
+    assert result.returncode == 2 and "unrecognized arguments" in result.stderr
+
+
+def test_external_evaluation_command_is_not_exposed():
+    result = subprocess.run([sys.executable, str(SCRIPTS / "harness.py"), "test", "--candidate", "/unrelated.app"],
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "invalid choice" in result.stderr

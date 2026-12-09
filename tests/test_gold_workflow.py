@@ -121,13 +121,22 @@ def make_inputs(project):
         write_json(project / f"inputs/{metric}.json", doc)
 
 
-def test_generate_validate_freeze_export_and_candidate_replay(project):
+def test_generate_validate_and_replay_on_b_then_optionally_package(project):
     make_inputs(project)
     cli("readiness.py", "lock", project)
     for metric in CASES:
         cli("benchmark_gold.py", "generate", project, project / f"inputs/{metric}.json", "--metric", metric)
         result = cli("benchmark_gold.py", "validate", project, "--metric", metric)
         assert result["status"] == "validated"
+    replay = cli("harness.py", "replay", project, "--output", project / "runs")
+    assert replay["business"]["status"] == "passed"
+    assert replay["candidate_relation"]["reference_b"] is True
+    verified = cli("harness.py", "verify", replay["run"])
+    assert not verified.get("errors"), verified
+    reported = cli("harness.py", "report", replay["run"])
+    assert Path(reported["path"]).is_file()
+    # B replay succeeds while catalogs are merely validated; packaging is optional.
+    assert read_json(project / "benchmark_gold/manifest.json")["metrics"]["F1"]["status"] == "validated"
     cli("benchmark_gold.py", "freeze", project)
     gold = metric_gold.MetricGold(project / "benchmark_gold", formal=True)
     assert gold.manifest["status"] == "frozen"
@@ -138,17 +147,20 @@ def test_generate_validate_freeze_export_and_candidate_replay(project):
         assert "benchmark_gold/manifest.json" in archive.namelist()
         assert not any("history/" in name for name in archive.namelist())
     app = readiness.config(project)["reference"]
-    replay = cli("harness.py", "test", "--gold", project / "benchmark_gold", "--candidate", app,
-                 "--output", project / "runs")
-    assert replay["business"]["status"] == "passed"
-    assert replay["candidate_source"] == "explicit_candidate"
-    verified = cli("harness.py", "verify", replay["run"])
-    assert not verified.get("errors"), verified
-    reported = cli("harness.py", "report", replay["run"])
-    assert Path(reported["path"]).is_file()
     # A new reference artifact must invalidate authoring until reverified and rebound.
     (Path(app) / "Contents/new.txt").write_text("new build")
     cli("benchmark_gold.py", "check", project, success=False)
+    cli("harness.py", "replay", project, success=False)
+
+
+def test_single_validated_metric_replays_on_b_without_freeze(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    cli("benchmark_gold.py", "validate", project, "--metric", "F1")
+    replay = cli("harness.py", "replay", project)
+    assert replay["business"]["status"] == "passed"
+    assert replay["candidate_relation"]["reference_b"] is True
 
 
 def test_gold_cannot_be_generated_without_lock(project):

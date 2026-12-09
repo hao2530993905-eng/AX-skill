@@ -8,7 +8,6 @@
     "scripts/benchmark_harness/assets/report.css": "6b5072c12f47c0eaa8fe63a5742ff9b70a9c46e68a639a9ec62a23418c2780ec",
     "scripts/benchmark_harness/assets/report.html": "5c149d138ee82cdcf10f30542d063e4e9f21a4db27296212a4c558a3fd0d2a2b",
     "scripts/benchmark_harness/assets/report.js": "a1e69c7ad88075bc869a1b24c574a401fb9cff20f8c2c09174aed7459da476c8",
-    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589",
     "scripts/benchmark_harness/core.py": "70c6d5bb14754ab03187c26582554916476b3a11b54855823622dddba4a0191b",
     "scripts/benchmark_harness/macos.py": "90e7c54b66479ba1ec332ef74a87d28881e32e268eba5e8caaf2ce1350efc7b6",
     "scripts/benchmark_harness/metric_gold.py": "b0e1402f0c3b5c52160e69c7a694c476db4bbba10cd0d4de15cc6bdb194e07b4",
@@ -25,7 +24,27 @@
     "scripts/benchmark_harness/testkit/gold_bridge.py": "deafc03d38c147699418b588716082e1cb09018004b9225f009b8dc035edd027",
     "scripts/benchmark_harness/testkit/plugin.py": "5a237e174e15180a7259abf7c7e5f0007250d42f417ee61112e602704dd69a7a",
     "scripts/benchmark_harness/testkit/verifier_helpers.py": "2f299fc000bbbd9b3ea2ecb459c8ad0e709fb14ca51265260a797be74678d889",
-    "scripts/benchmark_harness/ui_scoring.py": "1e8911260f4adb955943f7600e2f59ca7929461e560a149435bd523b62c8e3d9"
+    "scripts/benchmark_harness/ui_scoring.py": "1e8911260f4adb955943f7600e2f59ca7929461e560a149435bd523b62c8e3d9",
+    "scripts/common.py": "18074b89014046263a2ef6ed0112c4aca51efea37c8a0ddb8d41b09a67a34fdd",
+    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589"
   },
-  "adaptation": "New B-only workflow, readiness gate and Gold CLI are maintained outside this imported component. Legacy original_a remains an optional null compatibility field; no A is needed."
+  "adaptation": "Reuse original Gold/testkit/native/scoring/report runtime. Public workflow only improves existing B and replays tests on locked B; no external application evaluation entrypoint. Original cli.py is retained as an internal execution library behind the B-only adapter.",
+  "adapted_files": {
+    "scripts/visual_diff.py": {
+      "source_sha256": "c89a026cb20149916b1e990195173e44a6764bc661a01e4003d707bf223fb8b5",
+      "changes": "Retain original image measurement/comparison helpers; replace A/B alignment and project-gate CLI with B screenshot diagnostics."
+    },
+    "scripts/install_d4_tools.sh": {
+      "source_sha256": "39ea8ccead98816cba34a007798a977728c8f7b8527600e196c07bee277074ec",
+      "changes": "Use independent software-ax-interface state directory; remove old project_runtime and original-app instructions."
+    },
+    "references/benchmark-gold-spec.md": {
+      "source_sha256": "ff7e9bac2d08b13e3c7af5376e374f391b9d77e8cb8fcfeffc7cf11c23e81004",
+      "changes": "Reuse original schema, metric boundaries, F2 rules, UI contracts and testkit documentation; replace A/C execution and project binding with B-only entrypoints."
+    },
+    "references/d4-metric.md": {
+      "source_sha256": "77d162b991129f6a3e00a250708aa6af16334c94da28e50e3a0a87fb7b3976ae",
+      "changes": "Reuse D4 definitions, comparisons and parser mapping; adapt environment path and B execution commands."
+    }
+  }
 }
