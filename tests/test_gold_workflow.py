@@ -1,0 +1,191 @@
+"""Exercise real subprocess Gold production using the synthetic tool fixture.
+
+This validates the Skill's pipeline, not any office application's business behavior.
+"""
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import readiness
+from benchmark_harness import metric_gold, ui_scoring
+from benchmark_harness.core import HarnessError, read_json, write_json
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+def cli(script, *args, success=True):
+    result = subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True, timeout=60)
+    if success:
+        assert result.returncode == 0, result.stderr + result.stdout
+        return json.loads(result.stdout)
+    assert result.returncode != 0, result.stdout
+    return result
+
+
+HELPERS = '''import json
+import plistlib
+import subprocess
+from pathlib import Path
+
+def call(app, command, file, value=None):
+    app=Path(app)
+    with (app/'Contents/Info.plist').open('rb') as handle:
+        executable=plistlib.load(handle)['CFBundleExecutable']
+    args=[str(app/'Contents/MacOS'/executable), command, str(file)]
+    if value is not None:
+        args.append(json.dumps(value,ensure_ascii=False) if command=='write' else str(value))
+    return subprocess.run(args,capture_output=True,text=True,timeout=10)
+
+def store(app,file,value):
+    result=call(app,'write',file,value)
+    assert result.returncode==0, result.stderr
+    return json.loads(result.stdout)
+
+def read(app,file):
+    result=call(app,'read',file)
+    assert result.returncode==0, result.stderr
+    return json.loads(result.stdout)
+
+'''
+
+CASES = {
+    "F1": [
+        ("F1_CREATE", "test_create", "create record", '''def test_create(app_path,fresh_work_dir):
+    expected={'text':'Ω 原文','order':0}
+    assert store(app_path,fresh_work_dir/'record.json',expected)==expected
+'''),
+        ("F1_CLEAR", "test_clear", "clear record content", '''def test_clear(app_path,fresh_work_dir):
+    file=fresh_work_dir/'record.json'
+    store(app_path,file,{'text':'original'})
+    assert store(app_path,file,{'text':''})=={'text':''}
+'''),
+    ],
+    "F2": [("F2_CREATE_CLEAR", "test_workflow", "continuous document-state workflow", '''def test_workflow(app_path,fresh_work_dir):
+    file=fresh_work_dir/'record.json'
+    created=store(app_path,file,{'text':'workflow'})
+    assert read(app_path,file)==created
+    store(app_path,file,{'text':''})
+    assert read(app_path,file)=={'text':''}
+''')],
+    "D1": [("D1_REOPEN", "test_reopen", "read persisted record in independent process", '''def test_reopen(app_path,fresh_work_dir):
+    file=fresh_work_dir/'record.json'
+    expected={'text':'持久化 Ω','order':3}
+    store(app_path,file,expected)
+    assert read(app_path,file)==expected
+    assert read(app_path,file)==expected
+''')],
+    "D3": [("D3_ATOMIC", "test_atomic", "invalid relationship keeps previous persisted data", '''def test_atomic(app_path,fresh_work_dir):
+    file=fresh_work_dir/'record.json'
+    expected={'text':'unchanged'}
+    store(app_path,file,expected)
+    result=call(app_path,'write',file,{'text':'bad','parent':'missing'})
+    assert result.returncode==1
+    assert json.loads(result.stdout)=={'error':'missing_parent'}
+    assert read(app_path,file)==expected
+''')],
+    "D4": [("D4_EXPORT", "test_export", "parse actual exported external JSON content", '''def test_export(app_path,fresh_work_dir):
+    file=fresh_work_dir/'record.json'
+    output=fresh_work_dir/'external.json'
+    expected={'text':'外部 "Ω"','order':4}
+    store(app_path,file,expected)
+    result=call(app_path,'export',file,output)
+    assert result.returncode==0
+    assert json.loads(output.read_text())==expected
+''')],
+}
+
+
+def make_inputs(project):
+    for metric, entries in CASES.items():
+        source = project / f"inputs/{metric}/test_program.py"
+        source.parent.mkdir(parents=True)
+        source.write_text(HELPERS + "\n".join(e[3] for e in entries))
+        cases = []
+        for cid, function, goal, _ in entries:
+            case = {"id": cid, "goal": goal, "preconditions": ["isolated synthetic tool fixture"], "steps": [goal],
+                    "checks": [{"claim": goal, "expected": "full typed content agrees"}],
+                    "test": f"tests/test_program.py::{function}", "timeout": 30}
+            if metric == "F2":
+                case["continuous"] = True
+                case["steps"] = [{"f1_id": "F1_CREATE", "action": "create same workflow document"},
+                                 {"f1_id": "F1_CLEAR", "action": "clear the just-created document"}]
+            cases.append(case)
+        doc = {"gold_id": "TOOL_PIPELINE_FIXTURE", "version": "v1", "cases": cases,
+               "files": {"tests/test_program.py": str(source.relative_to(project))},
+               "minimums": {"F1": 2, "F2": 1, "D1": 1, "D3": 1, "D4": 1},
+               "minimums_reason": "Synthetic infrastructure smoke suite only; not a target-app benchmark."}
+        write_json(project / f"inputs/{metric}.json", doc)
+
+
+def test_generate_validate_freeze_export_and_candidate_replay(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    for metric in CASES:
+        cli("benchmark_gold.py", "generate", project, project / f"inputs/{metric}.json", "--metric", metric)
+        result = cli("benchmark_gold.py", "validate", project, "--metric", metric)
+        assert result["status"] == "validated"
+    cli("benchmark_gold.py", "freeze", project)
+    gold = metric_gold.MetricGold(project / "benchmark_gold", formal=True)
+    assert gold.manifest["status"] == "frozen"
+    assert gold.manifest["original_a"] is None
+    destination = project / "gold.zip"
+    cli("benchmark_gold.py", "export", project, destination)
+    with zipfile.ZipFile(destination) as archive:
+        assert "benchmark_gold/manifest.json" in archive.namelist()
+        assert not any("history/" in name for name in archive.namelist())
+    app = readiness.config(project)["reference"]
+    replay = cli("harness.py", "test", "--gold", project / "benchmark_gold", "--candidate", app,
+                 "--output", project / "runs")
+    assert replay["business"]["status"] == "passed"
+    assert replay["candidate_source"] == "explicit_candidate"
+    verified = cli("harness.py", "verify", replay["run"])
+    assert not verified.get("errors"), verified
+    reported = cli("harness.py", "report", replay["run"])
+    assert Path(reported["path"]).is_file()
+    # A new reference artifact must invalidate authoring until reverified and rebound.
+    (Path(app) / "Contents/new.txt").write_text("new build")
+    cli("benchmark_gold.py", "check", project, success=False)
+
+
+def test_gold_cannot_be_generated_without_lock(project):
+    make_inputs(project)
+    result = cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1", success=False)
+    assert "reference-lock" in result.stderr
+    assert not (project / "benchmark_gold/manifest.json").exists()
+
+
+def test_corrupted_gold_suite_is_detected(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    suite = project / "benchmark_gold/suites/F1/tests/test_program.py"
+    suite.write_text(suite.read_text() + "\n# tampered\n")
+    with pytest.raises(HarnessError, match="摘要|文件"):
+        metric_gold.MetricGold(project / "benchmark_gold")
+
+
+def test_generate_cannot_silently_rebind_changed_contract(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    (project / "public-contract.md").write_text("new published contract")
+    from conftest import refresh_fingerprints
+    refresh_fingerprints(project)
+    cli("readiness.py", "lock", project)
+    failed = cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1", success=False)
+    assert "reset-reference" in failed.stderr
+    cli("benchmark_gold.py", "reset-reference", project, "--reason", "changed public contract")
+    assert read_json(project / "benchmark_gold/manifest.json")["metrics"]["F1"]["status"] == "draft"
+
+
+def test_default_s1_does_not_claim_canvas_content_coverage():
+    snapshot = {"roots": [{"role": "AXWindow", "title": "Document", "children": [
+        {"role": "AXGroup", "title": "Canvas", "value": "body text", "children": []},
+        {"role": "AXButton", "title": "Save", "enabled": True, "children": []}]}]}
+    extracted = ui_scoring.extract_s1_assertions(snapshot)
+    assert "body text" not in json.dumps(extracted)
+    assert "Save" in json.dumps(extracted)

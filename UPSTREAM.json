@@ -1,0 +1,31 @@
+{
+  "source_skill": "replicate-macos-app",
+  "component": "benchmark_harness 0.2.0",
+  "license": "MIT",
+  "copyright": "2026 zion-zion-zion",
+  "files_sha256": {
+    "scripts/benchmark_harness/__init__.py": "667d4a15b970b851e20d17510224670c14646cfb6d5a1e388ca6b9cc6da8bf41",
+    "scripts/benchmark_harness/assets/report.css": "6b5072c12f47c0eaa8fe63a5742ff9b70a9c46e68a639a9ec62a23418c2780ec",
+    "scripts/benchmark_harness/assets/report.html": "5c149d138ee82cdcf10f30542d063e4e9f21a4db27296212a4c558a3fd0d2a2b",
+    "scripts/benchmark_harness/assets/report.js": "a1e69c7ad88075bc869a1b24c574a401fb9cff20f8c2c09174aed7459da476c8",
+    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589",
+    "scripts/benchmark_harness/core.py": "70c6d5bb14754ab03187c26582554916476b3a11b54855823622dddba4a0191b",
+    "scripts/benchmark_harness/macos.py": "90e7c54b66479ba1ec332ef74a87d28881e32e268eba5e8caaf2ce1350efc7b6",
+    "scripts/benchmark_harness/metric_gold.py": "b0e1402f0c3b5c52160e69c7a694c476db4bbba10cd0d4de15cc6bdb194e07b4",
+    "scripts/benchmark_harness/metric_plugin.py": "90f7f8e525098e02afbe844b5da2b62be2c1e122a48dbe3f864e9b41d098ef39",
+    "scripts/benchmark_harness/metric_runner.py": "2d32ba9ee5c3460b27c93573ecc4a6482de493c6928b2befbf16079a27c7a087",
+    "scripts/benchmark_harness/native/ax.swift": "95e05945de0b94dde5bce4b215908ace3f6579c949ee46b930d63e143413f5a4",
+    "scripts/benchmark_harness/native/environment.swift": "b93c314873d93eaab686686b17a82ae6fb2534f11466e12e96703735160270fa",
+    "scripts/benchmark_harness/native/input.swift": "7c76c1ee4408b4c6e591755c85f3296b94c75d64cf687d3e428dc6d154a6a528",
+    "scripts/benchmark_harness/native/process.swift": "45758be009184005ed200d02c12c43d25633309b5e31965d2227feb38087a871",
+    "scripts/benchmark_harness/report.py": "6a44c6f844962dd34c95fa1fa6f53c54d5eec4839b9e9fd5f996ea03ea6a79a4",
+    "scripts/benchmark_harness/rules.py": "16f088988fb66fa96c61457755f54162a536074bb3693dce5b42353e7aa82982",
+    "scripts/benchmark_harness/testkit/__init__.py": "a7f03129a8fea844ba9574cabf70e31800e3032fd92e299b34005afa2ed90df9",
+    "scripts/benchmark_harness/testkit/ax_helpers.py": "6e5128bbdd99316879fdd55b6da330fb263018213dd3dae5a466861968e5aa5c",
+    "scripts/benchmark_harness/testkit/gold_bridge.py": "deafc03d38c147699418b588716082e1cb09018004b9225f009b8dc035edd027",
+    "scripts/benchmark_harness/testkit/plugin.py": "5a237e174e15180a7259abf7c7e5f0007250d42f417ee61112e602704dd69a7a",
+    "scripts/benchmark_harness/testkit/verifier_helpers.py": "2f299fc000bbbd9b3ea2ecb459c8ad0e709fb14ca51265260a797be74678d889",
+    "scripts/benchmark_harness/ui_scoring.py": "1e8911260f4adb955943f7600e2f59ca7929461e560a149435bd523b62c8e3d9"
+  },
+  "adaptation": "New B-only workflow, readiness gate and Gold CLI are maintained outside this imported component. Legacy original_a remains an optional null compatibility field; no A is needed."
+}
