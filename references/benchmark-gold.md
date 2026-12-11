@@ -1,7 +1,5 @@
 # Benchmark Gold（v2 分指标测试包）
 
-本页直接复制原 replicate-macos-app 的 benchmark-gold.md，保留原指标、生成、验证、UI 采集、版本与封装规则，仅适配现成 B 的接入及本 Skill 的结束边界。
-
 - **Ground Truth**：现成开源软件 B 经本 Skill 改造、验证并锁版后是唯一 reference_b；测试预期和界面基准均在 B 上实际核实。
 - **前置条件**：完成 [B 的验证与锁版](verification.md)。原 Skill 的 A→B 复刻阶段、delivered 状态和 A/B AX 对齐门禁，替换为本项目 .ax-skill 下的源码、构建、契约及真实验证证据绑定。
 - **命令与接口**：直接复用原 benchmark_gold.py 的 plan/generate/validate/ui-checks/run/check/status/reset-reference/freeze/export；--reference 如提供必须是项目锁定 B。原 metric_gold、metric_runner、testkit 与 UI 评分代码保持原样。
