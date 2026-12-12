@@ -4,6 +4,7 @@ import plistlib
 import subprocess
 import tempfile
 import time
+import unicodedata
 import warnings
 from collections import deque
 from dataclasses import dataclass, field
@@ -261,6 +262,124 @@ def dump_ax_snapshot(
     return snapshot
 
 
+_UNSET = object()
+
+
+def _normalize_nfc(value):
+    return unicodedata.normalize("NFC", value) if isinstance(value, str) else value
+
+
+def _normalize_role(role_raw) -> str:
+    if not role_raw:
+        return "unknown"
+    text = str(role_raw)
+    return ROLE_MAP.get(text, text.replace("AX", "").lower())
+
+
+def _name_candidates(*values) -> list:
+    candidates = []
+    for raw in values:
+        if raw is None or raw == "":
+            continue
+        text = _normalize_nfc(raw) if isinstance(raw, str) else _normalize_nfc(str(raw))
+        if text and text not in candidates:
+            candidates.append(text)
+    return candidates
+
+
+def _name_matches_candidates(candidates, name, name_contains) -> bool:
+    if name:
+        target_name = _normalize_nfc(name) if isinstance(name, str) else _normalize_nfc(str(name))
+        if not any(candidate == target_name for candidate in candidates):
+            return False
+    if name_contains:
+        target_sub = (
+            _normalize_nfc(name_contains)
+            if isinstance(name_contains, str)
+            else _normalize_nfc(str(name_contains))
+        )
+        if not any(target_sub in candidate for candidate in candidates):
+            return False
+    return True
+
+
+def _value_matches(actual, expected) -> bool:
+    if isinstance(actual, str) and isinstance(expected, str):
+        return _normalize_nfc(actual) == _normalize_nfc(expected)
+    return actual == expected
+
+
+def _ref_key(ref):
+    """Return a hashable visited-set key for an AXUIElementRef (CFHash/CFEqual) or fallback id(ref)."""
+    try:
+        hash(ref)
+        return ("ref", ref)
+    except TypeError:
+        return ("id", id(ref))
+
+
+def _iter_elements(val) -> list:
+    if val is None or isinstance(val, (str, bytes, dict)):
+        return []
+    try:
+        return list(val)
+    except TypeError:
+        return []
+
+
+def _copy_attr(ref, attr_name):
+    try:
+        return AXUIElementCopyAttributeValue(ref, attr_name, None)
+    except Exception:
+        return (-1, None)
+
+
+def _otool_linked_libraries(executable_path) -> list:
+    """Return linked library lines from `otool -L` on a Mach-O executable, or [] on error."""
+    try:
+        result = subprocess.run(
+            ["otool", "-L", str(executable_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0 or not result.stdout:
+        return []
+    lines = result.stdout.splitlines()
+    return [line.strip() for line in lines[1:] if line.strip()]
+
+
+def _bundle_executable(bundle_path) -> Optional[Path]:
+    if not bundle_path:
+        return None
+    bundle = Path(bundle_path).expanduser()
+    macos_dir = bundle / "Contents" / "MacOS"
+    if not macos_dir.is_dir():
+        return None
+    plist_path = bundle / "Contents" / "Info.plist"
+    if plist_path.is_file():
+        try:
+            with plist_path.open("rb") as handle:
+                info = plistlib.load(handle)
+            exe_name = info.get("CFBundleExecutable") if isinstance(info, dict) else None
+            if isinstance(exe_name, str) and exe_name.strip():
+                candidate = macos_dir / exe_name.strip()
+                if candidate.is_file():
+                    return candidate
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            pass
+    try:
+        for child in sorted(macos_dir.iterdir(), key=lambda p: p.name):
+            if child.is_file():
+                return child
+    except OSError:
+        return None
+    return None
+
+
 def is_electron_app(pid):
     """True if the app for `pid` is a Chromium-based app (Electron or CEF) whose web
     content AX tree stays empty unless launched with --force-renderer-accessibility.
@@ -276,12 +395,40 @@ def is_electron_app(pid):
     )
 
 
+def is_webkit_app(pid):
+    """True if the app for `pid` uses WKWebView / WebKit (`WebKit.framework`), detected via
+    bundled frameworks or `otool -L` on the main executable (matching `ax_contract.py`)."""
+    bundle = _bundle_for_pid(pid)
+    if not bundle:
+        return False
+    bundle_path = Path(bundle).expanduser()
+    fw_dir = bundle_path / "Contents" / "Frameworks"
+    if fw_dir.is_dir():
+        try:
+            for child in fw_dir.iterdir():
+                if "WebKit" in child.name:
+                    return True
+        except OSError:
+            pass
+    exe_path = _bundle_executable(bundle_path)
+    if exe_path is not None:
+        for lib in _otool_linked_libraries(exe_path):
+            if "WebKit.framework" in lib:
+                return True
+    return False
+
+
+def is_web_based_app(pid):
+    """True if the app for `pid` is Electron/CEF or WKWebView/WebKit-based."""
+    return bool(is_electron_app(pid) or is_webkit_app(pid))
+
+
 def _enable_manual_ax_if_electron(app_ref, pid) -> None:
-    """Enable AXManualAccessibility on Chromium/Electron apps (matching native/ax.swift)."""
+    """Enable AXManualAccessibility on Electron/CEF and WKWebView/WebKit apps (matching native/ax.swift)."""
     if AXUIElementSetAttributeValue is None:
         return
     try:
-        if is_electron_app(pid):
+        if is_web_based_app(pid):
             AXUIElementSetAttributeValue(app_ref, "AXManualAccessibility", True)
     except Exception:
         pass
@@ -297,12 +444,12 @@ def _set_ax_messaging_timeout(app_ref, timeout: float = 5.0) -> None:
 
 
 def wait_for_web_ax(pid, timeout=8.0):
-    """For Electron/CEF apps, enable `AXManualAccessibility` and poll until Chromium's
+    """For Electron/CEF and WKWebView/WebKit apps, enable `AXManualAccessibility` and poll until
     `AXWebArea` appears so an immediate read after launch doesn't see an empty window.
-    Fast no-op returning True for non-Electron apps; returns True once `AXWebArea` is
+    Fast no-op returning True for non-web apps; returns True once `AXWebArea` is
     found and False if the timeout expires or AX cannot be queried."""
     try:
-        if not is_electron_app(pid):
+        if not is_web_based_app(pid):
             return True
     except Exception:
         return True
@@ -321,17 +468,27 @@ def wait_for_web_ax(pid, timeout=8.0):
     deadline = time.time() + float(timeout)
     while time.time() < deadline:
         dq = deque([app])
+        visited = set()
         seen = 0
         while dq and seen < 8000:
             el = dq.popleft()
+            key = _ref_key(el)
+            if key in visited:
+                continue
+            visited.add(key)
             seen += 1
-            err, role = AXUIElementCopyAttributeValue(el, "AXRole", None)
+            err, role = _copy_attr(el, "AXRole")
             if err == 0 and str(role) == "AXWebArea":
                 return True
-            err, kids = AXUIElementCopyAttributeValue(el, "AXChildren", None)
-            if err == 0 and kids:
-                for k in kids:
+            err, kids = _copy_attr(el, "AXChildren")
+            if err == 0:
+                for k in _iter_elements(kids):
                     dq.append(k)
+            if el is app:
+                err, windows = _copy_attr(el, "AXWindows")
+                if err == 0:
+                    for w in _iter_elements(windows):
+                        dq.append(w)
         remaining = deadline - time.time()
         if remaining <= 0:
             break
@@ -355,7 +512,7 @@ class AXHelper:
         if prime:
             if not wait_for_web_ax(self._pid):
                 warnings.warn(
-                    f"Electron/CEF AXWebArea for PID {self._pid} not ready after timeout",
+                    f"Electron/CEF/WKWebView AXWebArea for PID {self._pid} not ready after timeout",
                     stacklevel=2,
                 )
 
@@ -371,7 +528,12 @@ class AXHelper:
                     err, children = AXUIElementCopyAttributeValue(
                         self._app_ref, "AXChildren", None
                     )
-                    if err == 0 and children and len(children) > 0:
+                    if err == 0 and _iter_elements(children):
+                        return
+                    err, windows = AXUIElementCopyAttributeValue(
+                        self._app_ref, "AXWindows", None
+                    )
+                    if err == 0 and _iter_elements(windows):
                         return
             except Exception:
                 pass
@@ -406,22 +568,70 @@ class AXHelper:
         max_depth=None,
     ):
         root_ref = self._get_ref(root_id) if root_id else self._app_ref
+        if root_ref is None:
+            return []
         results = []
+        visited = set()
 
         def _recurse(ref, depth):
             if max_depth is not None and depth > max_depth:
                 return
             if len(results) >= max_results:
                 return
-            el = self._ref_to_element(ref)
-            if self._matches(el, role, name, name_contains, value, enabled):
+            key = _ref_key(ref)
+            if key in visited:
+                return
+            visited.add(key)
+
+            # Filter role BEFORE reading title/description/value/enabled/actions IPC attrs.
+            role_raw = self._get_attr(ref, "AXRole", "")
+            mapped_role = _normalize_role(role_raw)
+            matched = not role or mapped_role == role
+
+            title = _UNSET
+            description = _UNSET
+            el_value = _UNSET
+            el_enabled = _UNSET
+
+            if matched and (name or name_contains):
+                title = self._get_attr(ref, "AXTitle", "")
+                title_candidates = _name_candidates(title)
+                if not _name_matches_candidates(title_candidates, name, name_contains):
+                    description = self._get_attr(ref, "AXDescription", "")
+                    all_candidates = _name_candidates(title, description)
+                    if not _name_matches_candidates(all_candidates, name, name_contains):
+                        matched = False
+
+            if matched and value is not None:
+                el_value = self._get_attr(ref, "AXValue", "")
+                if not _value_matches(el_value, value):
+                    matched = False
+
+            if matched and enabled is not None:
+                el_enabled = self._get_attr(ref, "AXEnabled", True)
+                if el_enabled != enabled:
+                    matched = False
+
+            if matched:
+                el = self._build_element(
+                    ref,
+                    role_raw=role_raw,
+                    title=title,
+                    description=description,
+                    value=el_value,
+                    enabled=el_enabled,
+                )
                 results.append(el)
-            err, children = AXUIElementCopyAttributeValue(ref, "AXChildren", None)
-            if err == 0 and children:
-                for child in children:
-                    _recurse(child, depth + 1)
-                    if len(results) >= max_results:
-                        return
+                if len(results) >= max_results:
+                    return
+
+            if max_depth is not None and depth >= max_depth:
+                return
+
+            for child in self._child_refs(ref, include_windows=(ref is self._app_ref)):
+                _recurse(child, depth + 1)
+                if len(results) >= max_results:
+                    return
 
         _recurse(root_ref, 0)
         return results
@@ -525,6 +735,9 @@ class AXHelper:
 
     def tree(self, max_depth=5, root_id=None):
         root_ref = self._get_ref(root_id) if root_id else self._app_ref
+        if root_ref is None:
+            return None
+        visited = set()
 
         def _build(ref, depth):
             el = self._ref_to_element(ref)
@@ -536,10 +749,18 @@ class AXHelper:
             }
             if el.value:
                 node["value"] = str(el.value)[:100]
+            key = _ref_key(ref)
+            if key in visited:
+                return node
+            visited.add(key)
             if depth < max_depth:
-                err, children = AXUIElementCopyAttributeValue(ref, "AXChildren", None)
-                if err == 0 and children:
-                    node["children"] = [_build(c, depth + 1) for c in children]
+                children = self._child_refs(ref, include_windows=(ref is self._app_ref))
+                if children:
+                    child_nodes = [
+                        _build(c, depth + 1) for c in children if _ref_key(c) not in visited
+                    ]
+                    if child_nodes:
+                        node["children"] = child_nodes
             return node
 
         return _build(root_ref, 0)
@@ -582,48 +803,107 @@ class AXHelper:
                     break
         return text_elements
 
-    def wait_for(self, role=None, name=None, timeout=5.0, max_results=1):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            results = self.find(role=role, name=name, max_results=max_results)
+    def wait_for(
+        self,
+        role=None,
+        name=None,
+        timeout=5.0,
+        max_results=1,
+        name_contains=None,
+        value=None,
+        enabled=None,
+        root_id=None,
+        max_depth=None,
+    ):
+        deadline = time.time() + float(timeout)
+        while True:
+            results = self.find(
+                role=role,
+                name=name,
+                name_contains=name_contains,
+                value=value,
+                enabled=enabled,
+                max_results=max_results,
+                root_id=root_id,
+                max_depth=max_depth,
+            )
             if results:
                 return results
-            time.sleep(0.3)
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.3, remaining))
         return []
 
     # ── Internal ──
 
+    def _child_refs(self, ref, *, include_windows: bool = False) -> list:
+        kids = []
+        err, children = _copy_attr(ref, "AXChildren")
+        if err == 0:
+            kids.extend(_iter_elements(children))
+        if include_windows:
+            err, windows = _copy_attr(ref, "AXWindows")
+            if err == 0:
+                kids.extend(_iter_elements(windows))
+        return kids
+
     def _walk_tree(self, root_id, max_count):
         root_ref = self._get_ref(root_id) if root_id else self._app_ref
+        if root_ref is None:
+            return []
         results = []
+        visited = set()
 
         def _recurse(ref):
             if len(results) >= max_count:
                 return
+            key = _ref_key(ref)
+            if key in visited:
+                return
+            visited.add(key)
             el = self._ref_to_element(ref)
             results.append(el)
-            err, children = AXUIElementCopyAttributeValue(ref, "AXChildren", None)
-            if err == 0 and children:
-                for child in children:
-                    _recurse(child)
-                    if len(results) >= max_count:
-                        return
+            if len(results) >= max_count:
+                return
+            for child in self._child_refs(ref, include_windows=(ref is self._app_ref)):
+                _recurse(child)
+                if len(results) >= max_count:
+                    return
 
         _recurse(root_ref)
         return results
 
-    def _ref_to_element(self, ref):
-        el_id = str(hash(ref))
+    def _build_element(
+        self,
+        ref,
+        *,
+        role_raw=_UNSET,
+        title=_UNSET,
+        description=_UNSET,
+        value=_UNSET,
+        enabled=_UNSET,
+    ):
+        try:
+            el_id = str(hash(ref))
+        except TypeError:
+            el_id = str(id(ref))
         self._element_cache[el_id] = ref
 
-        role_raw = self._get_attr(ref, "AXRole", "")
-        role = ROLE_MAP.get(
-            role_raw,
-            role_raw.replace("AX", "").lower() if role_raw else "unknown",
-        )
-        name = self._get_attr(ref, "AXTitle", "") or self._get_attr(ref, "AXDescription", "")
-        value = self._get_attr(ref, "AXValue", "")
-        enabled = self._get_attr(ref, "AXEnabled", True)
+        if role_raw is _UNSET:
+            role_raw = self._get_attr(ref, "AXRole", "")
+        role = _normalize_role(role_raw)
+
+        if title is _UNSET:
+            title = self._get_attr(ref, "AXTitle", "")
+        if description is _UNSET:
+            description = "" if title else self._get_attr(ref, "AXDescription", "")
+        name = title or description
+
+        if value is _UNSET:
+            value = self._get_attr(ref, "AXValue", "")
+        if enabled is _UNSET:
+            enabled = self._get_attr(ref, "AXEnabled", True)
 
         actions = []
         try:
@@ -642,6 +922,9 @@ class AXHelper:
             actions=actions,
             ref=ref,
         )
+
+    def _ref_to_element(self, ref):
+        return self._build_element(ref)
 
     def _get_ref(self, element_id):
         return self._element_cache.get(element_id)
@@ -663,14 +946,14 @@ class AXHelper:
         except Exception:
             return default
 
-    def _matches(self, el, role, name, name_contains, value, enabled):
+    def _matches(self, el, role, name, name_contains, value, enabled, *, title=None, description=None):
         if role and el.role != role:
             return False
-        if name and el.name != name:
-            return False
-        if name_contains and (not el.name or name_contains not in el.name):
-            return False
-        if value is not None and el.value != value:
+        if name or name_contains:
+            candidates = _name_candidates(title, description, el.name)
+            if not _name_matches_candidates(candidates, name, name_contains):
+                return False
+        if value is not None and not _value_matches(el.value, value):
             return False
         if enabled is not None and el.enabled != enabled:
             return False

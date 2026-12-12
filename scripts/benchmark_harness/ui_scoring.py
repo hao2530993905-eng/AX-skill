@@ -6,8 +6,8 @@ Provides:
   transient UI feedback is explicitly reported as ``"not_measured"``).
 - U2 (`score_u2_checkpoint`): Visual similarity scoring using Wang et al. (2004) SSIM (0.35),
   pluggable LPIPS (0.35), and PSNR (0.30). Built-in SSIM & PSNR work with stdlib-only fallbacks
-  and accelerate via ``numpy``/``PIL`` when installed; missing LPIPS cleanly re-normalizes to
-  SSIM (0.35/0.65) + PSNR (0.30/0.65) and marks ``lpips_status="lpips_missing"``.
+  and accelerate via ``numpy``/``PIL`` when installed; missing LPIPS cleanly falls back to
+  SSIM-dominant weighting (SSIM 0.85 + PSNR 0.15) and marks ``lpips_status="lpips_missing"``.
 - Run-level aggregation (`summarize_ui_metrics`): strict JSON-safe rollup across checkpoints.
 """
 
@@ -51,6 +51,7 @@ from .rules import (
 )
 
 UI_METRIC_NAMES = ("S1", "U1", "U2")
+UI_SUITE_METRIC = "UI"
 S1_SCHEMA_VERSION = 2
 S1_MODE = "semantic_v2"
 S1_PASS_THRESHOLD = 0.85
@@ -58,6 +59,7 @@ UI_CHECKS_SCHEMA_VERSION = 2
 UI_CHECKS_FORMAT = "metric-ui-checks"
 U2_FORMULA_VERSION = "v1.0-three-metrics"
 U2_WEIGHTS = {"ssim": 0.35, "lpips": 0.35, "psnr": 0.30}
+U2_FALLBACK_WEIGHTS = {"ssim": 0.85, "psnr": 0.15}
 U2_NORMALIZATION = {
     "ssim": "clip(x,0,1)",
     "lpips": "exp(-x/0.5)",
@@ -78,9 +80,27 @@ _S1_LEAF_SKIPPED_ROLES = frozenset({
     "AXUnknown",
 })
 _S1_LAYOUT_WRAPPER_ROLES = SKIPPED_LAYOUT_ROLES - _S1_LEAF_SKIPPED_ROLES
-_S1_SKIPPED_ROLES = SKIPPED_LAYOUT_ROLES | MENU_ROLES | MENU_ROOT_ROLES | {"AXColumn", "AXHeader"}
+_S1_SKIPPED_ROLES = (
+    SKIPPED_LAYOUT_ROLES | MENU_ROLES | MENU_ROOT_ROLES | {"AXColumn", "AXHeader", "AXStaticText"}
+)
+_S1_PASSIVE_ACTIONS = frozenset({"AXShowMenu", "AXScrollToVisible"})
+_S1_INTERACTIVE_ACTIONS = INTERACTIVE_ACTIONS - _S1_PASSIVE_ACTIONS
 _VALID_CHECK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_VALID_METRIC_NAMES = frozenset({"F1", "F2", "D1", "D3", "D4"})
+_VALID_METRIC_NAMES = frozenset({"F1", "F2", "D1", "D3", "D4", UI_SUITE_METRIC})
+
+BUILTIN_S1_DYNAMIC_TEXT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Standard RFC 4122 UUIDs
+    re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+    # Ephemeral hex/alphanumeric storage keys (e.g. storage/C822ED1A/reader.pdf)
+    re.compile(
+        r"(?<=storage/)(?:[0-9a-fA-F]{8,}|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{8,})(?=[/\s)\],;]|$)",
+        re.IGNORECASE,
+    ),
+    # Long hex digests / generated IDs (>= 16 hex chars)
+    re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])"),
+    # Full ISO-8601 timestamps (e.g. 2026-12-05T02:52:40Z)
+    re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"),
+)
 
 AUTO_IDENTIFIER_PATTERNS = (
     re.compile(r"^_NS:\d+$"),
@@ -259,6 +279,7 @@ def extract_s1_assertions(
                 raise HarnessError(f"normalization.dynamic_text 正则无效（{pattern!r}）：{err}") from err
         else:
             raise HarnessError("normalization.dynamic_text 条目须为非空正则字符串")
+    dynamic_patterns.extend(BUILTIN_S1_DYNAMIC_TEXT_PATTERNS)
     sorted_tokens, _, _ = _split_brand_tokens(brand_tokens)
 
     window_count = 0
@@ -306,26 +327,19 @@ def extract_s1_assertions(
             return
 
         actions = [str(a) for a in (node.get("actions") or []) if isinstance(a, str)]
-        is_interactive = (
+        is_interactive = role not in _S1_SKIPPED_ROLES and (
             role in INTERACTIVE_ROLES
-            or any(action in INTERACTIVE_ACTIONS for action in actions)
+            or any(action in _S1_INTERACTIVE_ACTIONS for action in actions)
         )
 
-        if is_interactive and role not in _S1_SKIPPED_ROLES:
+        if is_interactive:
             title_norm = _normalize_s1_extract_text(
                 node.get("title"), sorted_tokens=sorted_tokens, dynamic_patterns=dynamic_patterns
             )
             desc_norm = _normalize_s1_extract_text(
                 node.get("description"), sorted_tokens=sorted_tokens, dynamic_patterns=dynamic_patterns
             )
-            val_norm = (
-                _normalize_s1_extract_text(
-                    node.get("value"), sorted_tokens=sorted_tokens, dynamic_patterns=dynamic_patterns
-                )
-                if role == "AXStaticText"
-                else None
-            )
-            display_name = title_norm or desc_norm or val_norm
+            display_name = title_norm or desc_norm
             label_key = normalize_label(display_name)
 
             if rg in _S1_UNNAMED_PRIMARY_GROUPS:
@@ -554,6 +568,11 @@ def validate_ui_checks_v2(
                             f"UI 检查点 {cid} u1.observed_response_ms 无效")
                 if "state_changed" in u1 and u1["state_changed"] is not None:
                     require(isinstance(u1["state_changed"], bool), f"UI 检查点 {cid} u1.state_changed 须为布尔值")
+                if "state_change_reason" in u1 and u1["state_change_reason"] is not None:
+                    require(
+                        isinstance(u1["state_change_reason"], str) and bool(u1["state_change_reason"].strip()),
+                        f"UI 检查点 {cid} u1.state_change_reason 须为非空字符串",
+                    )
                 before_ax = u1.get("before_ax")
                 if before_ax is not None and base_dir is not None:
                     require(isinstance(before_ax, dict) and isinstance(before_ax.get("path"), str),
@@ -1094,6 +1113,10 @@ def _compile_dynamic_patterns(normalization: dict | None) -> tuple[re.Pattern[st
     return tuple(compiled)
 
 
+def _compile_s1_dynamic_patterns(normalization: dict | None) -> tuple[re.Pattern[str], ...]:
+    return (*_compile_dynamic_patterns(normalization), *BUILTIN_S1_DYNAMIC_TEXT_PATTERNS)
+
+
 def _node_matches_attributes(node: dict, attributes: dict) -> bool:
     for key, expected in attributes.items():
         if key not in node:
@@ -1179,6 +1202,17 @@ def score_s1_checkpoint(
             "matched_assertions": 0,
             "failures": [],
         }
+    if capture_status == "missing":
+        return {
+            "status": "invalid",
+            "reason": "unreached_checkpoint",
+            "unreached": True,
+            "score": None,
+            "passed": False,
+            "total_assertions": len(raw_assertions),
+            "matched_assertions": 0,
+            "failures": [],
+        }
     if (
         capture_status != "ok"
         or candidate_ax is None
@@ -1201,7 +1235,7 @@ def score_s1_checkpoint(
         for item in ((normalization or {}).get("ignore_identifiers") or ())
         if isinstance(item, str) and normalized(item)
     }
-    dynamic_patterns = _compile_dynamic_patterns(normalization)
+    dynamic_patterns = _compile_s1_dynamic_patterns(normalization)
     effective_brands = _prepare_brand_tokens(brand_tokens, candidate_ax, raw_assertions)
     sanitized_ax = _sanitize_ax_for_s1(
         candidate_ax,
@@ -1653,6 +1687,7 @@ def score_u1_checkpoint(
     case_id: str | None = None,
     normalization: dict | None = None,
     dynamic_patterns: Iterable[str | re.Pattern[str]] | None = None,
+    allow_predicate_fallback: bool | None = None,
 ) -> dict:
     """Evaluate U1 interaction feedback (timeliness, transition, stability; transient not_measured)."""
     if not isinstance(gold_u1, dict) or gold_u1.get("status") == "not_applicable":
@@ -1684,10 +1719,12 @@ def score_u1_checkpoint(
     gold_response_ms = _finite_float(gold_u1.get("observed_response_ms"))
     capture_method = gold_u1.get("capture_method")
 
-    if not isinstance(candidate_cp, dict):
+    if not isinstance(candidate_cp, dict) or str(candidate_cp.get("capture_status", "ok")) == "missing":
         return {
             "status": "invalid",
-            "score": 0.0,
+            "reason": "unreached_checkpoint",
+            "unreached": True,
+            "score": None,
             "passed": False,
             "transient": "not_measured",
             "window_ms": window_ms,
@@ -1695,22 +1732,22 @@ def score_u1_checkpoint(
             "observed_response_ms_candidate": None,
             "components": {
                 "timeliness": {
-                    "score": 0.0,
+                    "score": None,
                     "passed": False,
                     "within_window": False,
                     "response_ms": None,
                     "window_ms": window_ms,
                 },
                 "transition": {
-                    "score": 0.0,
+                    "score": None,
                     "passed": False,
                     "capture_method": capture_method,
                     "gold_changed": None,
                     "candidate_changed": None,
-                    "reason": "missing_candidate_checkpoint",
+                    "reason": "unreached_checkpoint",
                 },
                 "stability": {
-                    "score": 0.0,
+                    "score": None,
                     "passed": False,
                     "capture_status": "missing",
                     "visual_retries": 0,
@@ -1814,24 +1851,65 @@ def score_u1_checkpoint(
     )
 
     explicit_c_changed = candidate_cp.get("state_changed")
-    c_changed: bool | None = explicit_c_changed if isinstance(explicit_c_changed, bool) else None
-    if c_changed is not None:
-        pass
-    elif capture_method == "public_state_samples":
+    explicit_flag = explicit_c_changed if isinstance(explicit_c_changed, bool) else None
+    raw_change_reason = candidate_cp.get("state_change_reason")
+    non_ax_change_reason = (
+        raw_change_reason.strip()
+        if isinstance(raw_change_reason, str) and raw_change_reason.strip()
+        else None
+    )
+    if non_ax_change_reason is None and isinstance(gold_u1.get("state_change_reason"), str):
+        gold_reason = gold_u1["state_change_reason"].strip()
+        if gold_reason:
+            non_ax_change_reason = gold_reason
+
+    if allow_predicate_fallback is None:
+        owner_metric = None
+        if isinstance(gold_cp, dict) and gold_cp.get("metric") is not None:
+            owner_metric = gold_cp.get("metric")
+        elif candidate_cp.get("metric") is not None:
+            owner_metric = candidate_cp.get("metric")
+        allow_predicate_fallback = (
+            str(owner_metric) != UI_SUITE_METRIC if owner_metric is not None else True
+        )
+
+    c_changed: bool | None = None
+    ax_changed: bool | None = None
+    flag_contradicted_snapshot = False
+    used_non_ax_reason = False
+
+    if capture_method == "public_state_samples":
         before_src_dig = _sources_digest(before_sources)
         final_src_dig = _sources_digest(final_sources)
-        if before_src_dig is not None and final_src_dig is not None:
-            c_changed = before_src_dig != final_src_dig
+        if explicit_flag is False:
+            c_changed = False
+        elif before_src_dig is not None and final_src_dig is not None:
+            src_changed = before_src_dig != final_src_dig
+            if explicit_flag is True and src_changed is False:
+                if non_ax_change_reason is not None:
+                    c_changed = True
+                    used_non_ax_reason = True
+                else:
+                    c_changed = False
+                    flag_contradicted_snapshot = True
+            else:
+                c_changed = src_changed
         else:
             src_sigs = [_sources_digest(s.get("sources")) for s in samples]
             src_sigs = [s for s in src_sigs if s is not None]
             if len(src_sigs) >= 2 and src_sigs[0] != src_sigs[-1]:
                 c_changed = True
+            elif explicit_flag is True:
+                if allow_predicate_fallback:
+                    c_changed = True
+                elif non_ax_change_reason is not None:
+                    c_changed = True
+                    used_non_ax_reason = True
     else:
         before_ax_dig = _ax_semantic_digest(resolved_before_ax, dynamic_patterns=resolved_dynamic_patterns)
         final_ax_dig = _ax_semantic_digest(resolved_final_ax, dynamic_patterns=resolved_dynamic_patterns)
         if before_ax_dig is not None and final_ax_dig is not None:
-            c_changed = before_ax_dig != final_ax_dig
+            ax_changed = before_ax_dig != final_ax_dig
         else:
             # Fallback to sha256 metadata if AX JSON files aren't materialized on disk.
             before_meta = candidate_before_ax or candidate_cp.get("before_ax") or prev_candidate_ax
@@ -1839,16 +1917,51 @@ def score_u1_checkpoint(
             b_sha = before_meta.get("sha256") if isinstance(before_meta, dict) else None
             f_sha = final_meta.get("sha256") if isinstance(final_meta, dict) else None
             if isinstance(b_sha, str) and isinstance(f_sha, str):
-                c_changed = b_sha != f_sha
-            else:
-                non_null_sigs = [sig for _, sig in sample_sigs if sig is not None]
-                if len(non_null_sigs) >= 2 and non_null_sigs[0] != non_null_sigs[-1]:
+                ax_changed = b_sha != f_sha
+
+        if explicit_flag is False:
+            c_changed = False
+        elif ax_changed is not None:
+            if explicit_flag is True and ax_changed is False:
+                # Do NOT let hardcoded state_changed=True blindly bypass identical before/final AX snapshots
+                # unless corroborated by public-state sources or an explicit non-AX state_change_reason.
+                before_src_dig = _sources_digest(before_sources)
+                final_src_dig = _sources_digest(final_sources)
+                if before_src_dig is not None and final_src_dig is not None and before_src_dig != final_src_dig:
                     c_changed = True
-                elif before_sources is not None and final_sources is not None:
-                    before_src_dig = _sources_digest(before_sources)
-                    final_src_dig = _sources_digest(final_sources)
-                    if before_src_dig is not None and final_src_dig is not None:
-                        c_changed = before_src_dig != final_src_dig
+                elif non_ax_change_reason is not None:
+                    c_changed = True
+                    used_non_ax_reason = True
+                else:
+                    c_changed = False
+                    flag_contradicted_snapshot = True
+            else:
+                c_changed = ax_changed
+        else:
+            non_null_sigs = [sig for _, sig in sample_sigs if sig is not None]
+            if len(non_null_sigs) >= 2 and non_null_sigs[0] != non_null_sigs[-1]:
+                c_changed = True
+            elif before_sources is not None and final_sources is not None:
+                before_src_dig = _sources_digest(before_sources)
+                final_src_dig = _sources_digest(final_sources)
+                if before_src_dig is not None and final_src_dig is not None:
+                    src_changed = before_src_dig != final_src_dig
+                    if explicit_flag is True and src_changed is False:
+                        if non_ax_change_reason is not None:
+                            c_changed = True
+                            used_non_ax_reason = True
+                        else:
+                            c_changed = False
+                            flag_contradicted_snapshot = True
+                    else:
+                        c_changed = src_changed
+            if c_changed is None and explicit_flag is True:
+                if allow_predicate_fallback:
+                    # Legacy business checkpoint: missing before_ax or final_ax honors state_changed=True.
+                    c_changed = True
+                elif non_ax_change_reason is not None:
+                    c_changed = True
+                    used_non_ax_reason = True
 
     if not capture_ok:
         tr_pass = False
@@ -1861,22 +1974,37 @@ def score_u1_checkpoint(
     elif c_changed is True:
         tr_pass = True
         tr_score = 1.0
-        tr_reason = "observed_transition"
+        tr_reason = "explicit_non_ax_state_change" if used_non_ax_reason else "observed_transition"
     elif c_changed is False:
         tr_pass = False
         tr_score = 0.0
-        tr_reason = "no_observed_transition"
+        if flag_contradicted_snapshot:
+            tr_reason = (
+                "state_changed_unverified_identical_ax"
+                if capture_method != "public_state_samples" and ax_changed is not None
+                else "state_changed_unverified_identical_state"
+            )
+        else:
+            tr_reason = "no_observed_transition"
     else:
-        # Pre-action snapshot unavailable: check predicates passed and observation exists.
-        has_obs = _has_post_action_observation(candidate_cp, resolved_final_ax)
-        preds_ok = _predicates_passed(candidate_cp)
-        tr_pass = bool(has_obs and preds_ok)
-        tr_score = 1.0 if tr_pass else 0.0
-        tr_reason = (
-            "pre_action_unavailable_predicates_passed"
-            if tr_pass
-            else "pre_action_unavailable_missing_observation_or_failed_predicates"
-        )
+        # Pre-action snapshot unavailable:
+        # - Legacy business checkpoints (F1..D4) fall back to business_predicates + observation.
+        # - Independent UI suite checkpoints (metric == "UI") require real AX/public-state diff or
+        #   explicit state_change_reason and do NOT infer transition from business_predicates.
+        if not allow_predicate_fallback:
+            tr_pass = False
+            tr_score = 0.0
+            tr_reason = "pre_action_unavailable_unverified_transition"
+        else:
+            has_obs = _has_post_action_observation(candidate_cp, resolved_final_ax)
+            preds_ok = _predicates_passed(candidate_cp)
+            tr_pass = bool(has_obs and preds_ok)
+            tr_score = 1.0 if tr_pass else 0.0
+            tr_reason = (
+                "pre_action_unavailable_predicates_passed"
+                if tr_pass
+                else "pre_action_unavailable_missing_observation_or_failed_predicates"
+            )
 
     # 3. Stability
     retries = int(candidate_cp.get("visual_retries") or 0)
@@ -1917,6 +2045,11 @@ def score_u1_checkpoint(
                 "gold_changed": b_changed,
                 "candidate_changed": c_changed,
                 "reason": tr_reason,
+                **(
+                    {"state_change_reason": non_ax_change_reason}
+                    if used_non_ax_reason and non_ax_change_reason
+                    else {}
+                ),
             },
             "stability": {
                 "score": st_score,
@@ -2740,6 +2873,22 @@ def score_u2_checkpoint(
     ref_specs = list(gold_u2.get("reference_images") or [])
     cand_specs = list(candidate_images or [])
 
+    if capture_status == "missing":
+        return {
+            "status": "invalid",
+            "reason": "unreached_checkpoint",
+            "unreached": True,
+            "score": None,
+            "passed": False,
+            "lpips_status": "not_applicable",
+            "degraded": False,
+            "degraded_reason": None,
+            "weights_used": None,
+            "window_count_gold": len(ref_specs),
+            "window_count_candidate": len(cand_specs),
+            "pairs": [],
+        }
+
     if capture_status != "ok" or not cand_specs:
         return {
             "status": "invalid",
@@ -2828,10 +2977,11 @@ def score_u2_checkpoint(
     w_ssim = float(cfg["weights"]["ssim"])
     w_lpips = float(cfg["weights"]["lpips"])
     w_psnr = float(cfg["weights"]["psnr"])
-    fallback_denom = w_ssim + w_psnr
+    fallback_w_ssim = float(U2_FALLBACK_WEIGHTS["ssim"])
+    fallback_w_psnr = float(U2_FALLBACK_WEIGHTS["psnr"])
     fallback_weights = {
-        "ssim": round(w_ssim / fallback_denom, 6),
-        "psnr": round(w_psnr / fallback_denom, 6),
+        "ssim": fallback_w_ssim,
+        "psnr": fallback_w_psnr,
     }
 
     paired = _pair_window_images(gold_loaded, cand_loaded)
@@ -2869,7 +3019,7 @@ def score_u2_checkpoint(
             pair_degraded_reason = None
         else:
             pair_weights = dict(fallback_weights)
-            pair_score = (w_ssim / fallback_denom) * ssim_norm + (w_psnr / fallback_denom) * psnr_norm
+            pair_score = fallback_w_ssim * ssim_norm + fallback_w_psnr * psnr_norm
             pair_degraded = True
             pair_degraded_reason = "lpips_missing"
 
@@ -3031,34 +3181,55 @@ def _collect_brand_tokens(manifest: dict, run_results: dict) -> list[str]:
     return list(sorted_tokens)
 
 
+def _is_unreached_entry(entry: dict) -> bool:
+    return bool(entry.get("unreached")) or entry.get("reason") == "unreached_checkpoint"
+
+
 def _aggregate_metric_entries(entries: list[dict]) -> dict:
     not_applicable = [item for item in entries if item.get("status") == "not_applicable"]
     applicable = [item for item in entries if item.get("status") != "not_applicable"]
-    passed = [item for item in applicable if item.get("status") == "passed"]
-    failed = [item for item in applicable if item.get("status") == "failed"]
+    unreached = [item for item in applicable if _is_unreached_entry(item)]
+    measured = [item for item in applicable if not _is_unreached_entry(item)]
+    passed = [item for item in measured if item.get("status") == "passed"]
+    failed = [item for item in measured if item.get("status") == "failed"]
     invalid = [item for item in applicable if item.get("status") == "invalid"]
 
     applicable_count = len(applicable)
+    unreached_count = len(unreached)
+    measured_count = len(measured)
+
     if applicable_count == 0:
+        measured_mean_score = None
+        measured_pass_rate = None
         mean_score = None
         pass_rate = None
         status = "not_applicable"
     else:
-        mean_score = round(
-            sum(float(_finite_float(item.get("score")) or 0.0) for item in applicable) / applicable_count,
-            4,
-        )
+        if measured_count == 0:
+            measured_mean_score = None
+            measured_pass_rate = None
+        else:
+            measured_mean_score = round(
+                sum(float(_finite_float(item.get("score")) or 0.0) for item in measured) / measured_count,
+                4,
+            )
+            measured_pass_rate = round(len(passed) / float(measured_count), 4)
+        mean_score = measured_mean_score
         pass_rate = round(len(passed) / float(applicable_count), 4)
         status = "invalid" if invalid else ("failed" if failed else "passed")
 
     return {
         "applicable_count": applicable_count,
         "not_applicable_count": len(not_applicable),
+        "measured_count": measured_count,
+        "unreached_count": unreached_count,
         "invalid_count": len(invalid),
         "passed_count": len(passed),
         "failed_count": len(failed),
         "mean_score": mean_score,
+        "measured_mean_score": measured_mean_score,
         "pass_rate": pass_rate,
+        "measured_pass_rate": measured_pass_rate,
         "status": status,
     }
 
@@ -3076,19 +3247,23 @@ def _finalize_ui_metrics_summary(
     s1_summary = _aggregate_metric_entries(s1_entries)
 
     u1_summary = _aggregate_metric_entries(u1_entries)
-    u1_applicable = [item for item in u1_entries if item.get("status") != "not_applicable"]
+    u1_measured = [
+        item for item in u1_entries if item.get("status") != "not_applicable" and not _is_unreached_entry(item)
+    ]
     u1_summary["transient"] = "not_measured"
     u1_summary["components_mean"] = {
         comp: _mean_finite(
-            (item.get("components", {}).get(comp, {}).get("score") for item in u1_applicable),
+            (item.get("components", {}).get(comp, {}).get("score") for item in u1_measured),
             4,
         )
         for comp in ("timeliness", "transition", "stability")
     }
 
     u2_summary = _aggregate_metric_entries(u2_entries)
-    u2_applicable = [item for item in u2_entries if item.get("status") != "not_applicable"]
-    u2_scored = [item for item in u2_applicable if item.get("lpips_status") in {"computed", "lpips_missing"}]
+    u2_measured = [
+        item for item in u2_entries if item.get("status") != "not_applicable" and not _is_unreached_entry(item)
+    ]
+    u2_scored = [item for item in u2_measured if item.get("lpips_status") in {"computed", "lpips_missing"}]
     if not u2_scored:
         u2_lpips_status = "not_applicable"
         u2_degraded = False
@@ -3106,12 +3281,12 @@ def _finalize_ui_metrics_summary(
     u2_summary["degraded"] = u2_degraded
     u2_summary["degraded_reason"] = u2_degraded_reason
     u2_summary["submetrics_mean"] = {
-        "ssim": _mean_finite((item.get("submetrics", {}).get("ssim") for item in u2_applicable), 6),
-        "psnr_db": _mean_finite((item.get("submetrics", {}).get("psnr_db") for item in u2_applicable), 4),
-        "lpips": _mean_finite((item.get("submetrics", {}).get("lpips") for item in u2_applicable), 6),
-        "ssim_norm": _mean_finite((item.get("submetrics", {}).get("ssim_norm") for item in u2_applicable), 6),
-        "psnr_norm": _mean_finite((item.get("submetrics", {}).get("psnr_norm") for item in u2_applicable), 6),
-        "lpips_norm": _mean_finite((item.get("submetrics", {}).get("lpips_norm") for item in u2_applicable), 6),
+        "ssim": _mean_finite((item.get("submetrics", {}).get("ssim") for item in u2_measured), 6),
+        "psnr_db": _mean_finite((item.get("submetrics", {}).get("psnr_db") for item in u2_measured), 4),
+        "lpips": _mean_finite((item.get("submetrics", {}).get("lpips") for item in u2_measured), 6),
+        "ssim_norm": _mean_finite((item.get("submetrics", {}).get("ssim_norm") for item in u2_measured), 6),
+        "psnr_norm": _mean_finite((item.get("submetrics", {}).get("psnr_norm") for item in u2_measured), 6),
+        "lpips_norm": _mean_finite((item.get("submetrics", {}).get("lpips_norm") for item in u2_measured), 6),
     }
 
     summary = {
@@ -3119,6 +3294,7 @@ def _finalize_ui_metrics_summary(
         "formula": {
             "u2_formula_version": u2_config["formula_version"],
             "u2_weights": dict(u2_config["weights"]),
+            "u2_fallback_weights": dict(U2_FALLBACK_WEIGHTS),
             "u2_normalization": dict(u2_config["normalization"]),
             "u2_pass_threshold": U2_PASS_THRESHOLD,
             "lpips_status": u2_lpips_status,
@@ -3368,7 +3544,7 @@ def summarize_v2_ui_metrics(
     }
 
     raw_sel_cases = run_results.get("selected_cases")
-    if isinstance(raw_sel_cases, list):
+    if isinstance(raw_sel_cases, (list, tuple, set, frozenset)):
         selected_cases_set: set[str] | None = {str(cid) for cid in raw_sel_cases}
     elif case_result_by_id:
         selected_cases_set = set(case_result_by_id)
@@ -3376,7 +3552,7 @@ def summarize_v2_ui_metrics(
         selected_cases_set = None
 
     raw_sel_metrics = run_results.get("selected_metrics")
-    if isinstance(raw_sel_metrics, list):
+    if isinstance(raw_sel_metrics, (list, tuple, set, frozenset)):
         selected_metrics_set: set[str] | None = {str(m) for m in raw_sel_metrics}
     elif case_results_list:
         selected_metrics_set = {str(r["metric"]) for r in case_results_list if r.get("metric")}
@@ -3426,12 +3602,28 @@ def summarize_v2_ui_metrics(
         str(c["case_id"]) for c in gold_checks if c.get("case_id") is not None
     )
 
+    case_to_metric: dict[str, str] = {}
+    for m_name, cids in metric_to_cases.items():
+        for cid_item in cids:
+            case_to_metric.setdefault(cid_item, m_name)
+
     filtered_checks: list[dict] = []
     for check in gold_checks:
         check_id = str(check.get("id", ""))
         cid = check.get("case_id")
         metric = check.get("metric")
+        effective_metric = (
+            str(metric)
+            if metric is not None
+            else (case_to_metric.get(str(cid)) if cid is not None else None)
+        )
         if cid is not None:
+            if (
+                selected_metrics_set is not None
+                and effective_metric is not None
+                and effective_metric not in selected_metrics_set
+            ):
+                continue
             if selected_cases_set is not None and str(cid) not in selected_cases_set:
                 continue
         elif metric is not None:
@@ -3458,6 +3650,15 @@ def summarize_v2_ui_metrics(
         cap = captures.get(check_id)
         if cap is None and case_id is not None and case_id_counts[str(case_id)] == 1:
             cap = captures.get(str(case_id))
+
+        owner_metric = metric
+        if owner_metric is None and isinstance(cap, dict):
+            owner_metric = cap.get("metric")
+        if owner_metric is None and case_id is not None and str(case_id) in case_result_by_id:
+            owner_metric = case_result_by_id[str(case_id)].get("metric")
+        if owner_metric is None and case_id is not None:
+            owner_metric = case_to_metric.get(str(case_id))
+        is_ui_suite_check = str(owner_metric) == UI_SUITE_METRIC if owner_metric is not None else False
 
         capture_status = str(cap.get("capture_status", "ok")) if isinstance(cap, dict) else "missing"
         strict_dir = artifacts_dir if artifacts_dir is not None else None
@@ -3494,7 +3695,12 @@ def summarize_v2_ui_metrics(
                 cand_u1_cp["duration_ms"] = cap["response_ms"]
             if "final_ax" not in cand_u1_cp and ax_ref is not None:
                 cand_u1_cp["final_ax"] = ax_ref
-            if "business_predicates" not in cand_u1_cp and case_id is not None and str(case_id) in case_result_by_id:
+            if (
+                not is_ui_suite_check
+                and "business_predicates" not in cand_u1_cp
+                and case_id is not None
+                and str(case_id) in case_result_by_id
+            ):
                 c_res = case_result_by_id[str(case_id)]
                 cand_u1_cp["business_predicates"] = "passed" if c_res.get("status") == "passed" else "failed"
 
@@ -3519,6 +3725,7 @@ def summarize_v2_ui_metrics(
             strict_candidate_dir=strict_dir,
             case_id=strict_case_id,
             normalization=normalization,
+            allow_predicate_fallback=not is_ui_suite_check,
         )
         u2_res = score_u2_checkpoint(
             g_check.get("u2") if isinstance(g_check.get("u2"), dict) else {"status": "not_applicable", "reason": "missing_u2"},

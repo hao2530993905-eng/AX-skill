@@ -1,14 +1,68 @@
 """One declared Gold case per pytest process; keep business, cleanup, and UI capture outcomes apart."""
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
+import signal
+import sys
 from pathlib import Path
 
 import pytest
 
-from .core import write_json
+from .core import now, write_json
 from .ui_scoring import UI_METRIC_NAMES
+
+
+_FAULT_LOG_HANDLE = None
+
+
+def _enable_timeout_faulthandler() -> None:
+    """Enable faulthandler and register SIGUSR1 traceback dumping bypassing pytest fd capture."""
+    global _FAULT_LOG_HANDLE
+    stream = None
+    log_path = os.environ.get("GOLD_CASE_LOG", "").strip()
+    if log_path:
+        try:
+            target = Path(log_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if _FAULT_LOG_HANDLE is not None and not _FAULT_LOG_HANDLE.closed:
+                stream = _FAULT_LOG_HANDLE
+            else:
+                _FAULT_LOG_HANDLE = target.open("a", encoding="utf-8")
+                stream = _FAULT_LOG_HANDLE
+        except OSError:
+            stream = None
+    if stream is None:
+        stream = sys.__stderr__ if sys.__stderr__ is not None else sys.stderr
+    if stream is None:
+        return
+    try:
+        faulthandler.enable(file=stream, all_threads=True)
+    except (OSError, ValueError, AttributeError, RuntimeError):
+        pass
+    if hasattr(signal, "SIGUSR1"):
+        try:
+            faulthandler.register(signal.SIGUSR1, file=stream, all_threads=True, chain=False)
+        except (OSError, ValueError, AttributeError, RuntimeError):
+            pass
+
+
+def _persist_result(record: dict) -> None:
+    target = os.environ.get("GOLD_CASE_RESULT")
+    if target:
+        write_json(Path(target), record)
+
+
+def _mark_stage(config, stage_name: str) -> None:
+    record = getattr(config, "_metric_result", None)
+    if not isinstance(record, dict):
+        return
+    record["last_stage"] = stage_name
+    stages = record.setdefault("stages", [])
+    if not stages or stages[-1].get("stage") != stage_name:
+        stages.append({"stage": stage_name, "at": now()})
+    _persist_result(record)
 
 
 @pytest.fixture
@@ -18,17 +72,36 @@ def gold_case():
 
 
 def pytest_configure(config):
+    _enable_timeout_faulthandler()
     config._metric_result = {
         "status": "not_evaluated",
         "execution_errors": [],
         "ui_captures": {},
         "ui_results": {},
+        "last_stage": "import",
+        "stages": [{"stage": "import", "at": now()}],
     }
+    _persist_result(config._metric_result)
 
 
 def pytest_collection_finish(session):
     if len(session.items) != 1:
         raise pytest.UsageError("每个 Gold 用例必须对应一个独立 pytest 节点，禁止用参数展开虚增数量")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    _mark_stage(item.config, "setup")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_call(item):
+    _mark_stage(item.config, "call")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    _mark_stage(item.config, "teardown")
 
 
 def _collect_ui_properties(item):

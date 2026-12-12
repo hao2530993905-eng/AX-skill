@@ -452,6 +452,28 @@ def _validate_capture_artifact_paths(
     return path_errors
 
 
+def _extract_command_pytest_args(command_doc: dict) -> list[str] | None:
+    if not isinstance(command_doc, dict):
+        return None
+    cmd = command_doc.get("command")
+    if isinstance(cmd, list) and "benchmark_harness.metric_plugin" in cmd:
+        idx = cmd.index("benchmark_harness.metric_plugin") + 1
+        if (
+            idx + 1 < len(cmd)
+            and cmd[idx] == "-p"
+            and isinstance(cmd[idx + 1], str)
+            and (cmd[idx + 1] == "pytest_check" or cmd[idx + 1].startswith("pytest_check."))
+        ):
+            idx += 2
+        if idx < len(cmd):
+            return [str(tok) for tok in cmd[idx + 1:]]
+        return []
+    raw_args = command_doc.get("pytest_args")
+    if isinstance(raw_args, list) and all(isinstance(arg, str) for arg in raw_args):
+        return raw_args
+    return None
+
+
 def verify_run(run):
     errors = []
     count = 0
@@ -462,6 +484,7 @@ def verify_run(run):
     case_events = {}
     verified_case_artifacts = {}
     latest_summary = None
+    latest_ui_suite_summary = None
     latest_ui_summary = None
 
     path = run.path / "events.jsonl"
@@ -492,6 +515,8 @@ def verify_run(run):
                     case_events[cid] = event
             elif kind == "business_summary":
                 latest_summary = event
+            elif kind == "ui_suite_summary":
+                latest_ui_suite_summary = event
             elif kind == "ui_metrics_summary":
                 latest_ui_summary = event
 
@@ -537,7 +562,11 @@ def verify_run(run):
     run_state_invalid_recorded = run_state not in valid_run_states
     metrics_mismatch_recorded = False
     if run_state == "candidate_delivered":
-        if run_started is not None or latest_ui_summary is not None:
+        if (
+            run_started is not None
+            or latest_ui_summary is not None
+            or latest_ui_suite_summary is not None
+        ):
             errors.append({"code": "run_state_invalid", "state": run_state})
             run_state_invalid_recorded = True
         elif latest_summary is not None and (
@@ -561,10 +590,15 @@ def verify_run(run):
         "allow_validated",
         "tests_root",
         "tests_root_sha256",
+        "pytest_args",
     )
     if run_started is not None:
         if run_started.get("tests_root_present") != (run_started.get("tests_root") is not None):
             errors.append({"code": "run_metadata_manifest_mismatch", "field": "tests_root_present"})
+        if "pytest_args" in run_started:
+            raw_pa = run_started.get("pytest_args")
+            if not isinstance(raw_pa, list) or not all(isinstance(arg, str) for arg in raw_pa):
+                errors.append({"code": "run_metadata_manifest_mismatch", "field": "pytest_args"})
         for field in anchored_fields:
             if run_started.get(field) != run.manifest.get(field):
                 errors.append({"code": "run_metadata_manifest_mismatch", "field": field})
@@ -572,6 +606,7 @@ def verify_run(run):
     results_path = run.path / "harness_run.json"
     results_required = (
         latest_summary is not None
+        or latest_ui_suite_summary is not None
         or latest_ui_summary is not None
         or run_state in {"testing", "testing_interrupted", "tested"}
     )
@@ -713,6 +748,39 @@ def verify_run(run):
                             except (json.JSONDecodeError, UnicodeDecodeError, OSError):
                                 errors.append({"code": "case_result_file_mismatch", "case_id": cid})
 
+                    if (
+                        run_started is not None
+                        and "pytest_args" in run_started
+                        and isinstance(run_started.get("pytest_args"), list)
+                    ):
+                        expected_pytest_args = run_started["pytest_args"]
+                        cmd_rel = f"cases/{cid}/command.json"
+                        if cmd_rel in verified_case_artifacts.get(cid, {}):
+                            disk_cmd_path = _safe_relative_file(run.path, cmd_rel)
+                            if disk_cmd_path is not None and disk_cmd_path.is_file():
+                                try:
+                                    command_doc = read_json(disk_cmd_path)
+                                    actual_cmd_args = _extract_command_pytest_args(command_doc)
+                                    recorded_cmd_args = (
+                                        command_doc.get("pytest_args")
+                                        if isinstance(command_doc, dict) and "pytest_args" in command_doc
+                                        else None
+                                    )
+                                    if (
+                                        (actual_cmd_args is not None and actual_cmd_args != expected_pytest_args)
+                                        or (
+                                            recorded_cmd_args is not None
+                                            and recorded_cmd_args != expected_pytest_args
+                                        )
+                                    ):
+                                        errors.append(
+                                            {"code": "case_command_pytest_args_mismatch", "case_id": cid}
+                                        )
+                                except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                                    errors.append(
+                                        {"code": "case_command_pytest_args_mismatch", "case_id": cid}
+                                    )
+
                 item_caps = item.get("ui_captures")
                 if isinstance(item_caps, dict):
                     for cap_id, cap_val in item_caps.items():
@@ -729,7 +797,11 @@ def verify_run(run):
                                     verified_case_artifacts=verified_case_artifacts,
                                 )
                             )
-            if (run_state == "tested" or latest_summary is not None) and set(case_events) != seen_ids:
+            if (
+                run_state == "tested"
+                or latest_summary is not None
+                or latest_ui_suite_summary is not None
+            ) and set(case_events) != seen_ids:
                 errors.append({"code": "case_events_set_mismatch"})
 
         if "ui_captures" in results:
@@ -753,32 +825,64 @@ def verify_run(run):
                                 )
                             )
 
-        if "business" in results:
-            try:
-                from .metric_runner import summarize_business_results
-                computed = summarize_business_results(case_results)
+        computed_business = None
+        computed_ui_suite = None
+        computed_overall = None
+        try:
+            from .metric_runner import (
+                overall_execution_status,
+                summarize_business_results,
+                summarize_ui_suite_results,
+            )
+            computed_business = summarize_business_results(case_results)
+            computed_ui_suite = summarize_ui_suite_results(case_results)
+            computed_overall = overall_execution_status(computed_business, computed_ui_suite)
+        except (HarnessError, json.JSONDecodeError, OSError, KeyError, TypeError, ValueError) as error:
+            errors.append({"code": "business_summary_changed", "error": str(error)})
+
+        if computed_business is not None:
+            if "business" in results:
                 if (
-                    results.get("business") != computed
-                    or results.get("metrics") != computed["metrics"]
+                    results.get("business") != computed_business
+                    or results.get("metrics") != computed_business["metrics"]
                     or latest_summary is None
-                    or latest_summary.get("business") != computed
+                    or latest_summary.get("business") != computed_business
                     or latest_summary.get("selected_metrics") != results.get("selected_metrics")
                     or latest_summary.get("selected_cases") != results.get("selected_cases")
                 ):
                     errors.append({"code": "business_summary_changed"})
-                elif latest_summary is not None or run_state == "tested":
-                    recorded_metrics = run.manifest.get("metrics")
-                    if run_state == "testing_interrupted":
-                        if recorded_metrics not in {computed["status"], "not_evaluated"} and not metrics_mismatch_recorded:
-                            errors.append({"code": "run_metrics_status_mismatch"})
-                            metrics_mismatch_recorded = True
-                    elif recorded_metrics != computed["status"] and not metrics_mismatch_recorded:
+            elif run_state == "tested" or latest_summary is not None:
+                errors.append({"code": "business_summary_changed", "reason": "business_summary_missing"})
+
+            if computed_ui_suite is not None:
+                if (
+                    results.get("ui_suite") != computed_ui_suite
+                    or latest_ui_suite_summary is None
+                    or latest_ui_suite_summary.get("ui_suite") != computed_ui_suite
+                    or latest_ui_suite_summary.get("selected_metrics") != results.get("selected_metrics")
+                    or latest_ui_suite_summary.get("selected_cases") != results.get("selected_cases")
+                ):
+                    errors.append({"code": "ui_suite_summary_changed"})
+                if results.get("overall_status") != computed_overall:
+                    errors.append({"code": "overall_status_mismatch"})
+            else:
+                if results.get("ui_suite") is not None or latest_ui_suite_summary is not None:
+                    errors.append({"code": "ui_suite_summary_changed"})
+                if "overall_status" in results and results.get("overall_status") != computed_overall:
+                    errors.append({"code": "overall_status_mismatch"})
+
+            if latest_summary is not None or latest_ui_suite_summary is not None or run_state == "tested":
+                recorded_metrics = run.manifest.get("metrics")
+                if run_state == "testing_interrupted":
+                    if (
+                        recorded_metrics not in {computed_overall, "not_evaluated"}
+                        and not metrics_mismatch_recorded
+                    ):
                         errors.append({"code": "run_metrics_status_mismatch"})
                         metrics_mismatch_recorded = True
-            except (HarnessError, json.JSONDecodeError, OSError, KeyError, TypeError, ValueError) as error:
-                errors.append({"code": "business_summary_changed", "error": str(error)})
-        elif run_state == "tested" or latest_summary is not None:
-            errors.append({"code": "business_summary_changed", "reason": "business_summary_missing"})
+                elif recorded_metrics != computed_overall and not metrics_mismatch_recorded:
+                    errors.append({"code": "run_metrics_status_mismatch"})
+                    metrics_mismatch_recorded = True
 
         ui_checks_path = run.path / "gold/ui_checks.json"
         recorded_ui = results.get("ui_metrics")
@@ -854,7 +958,11 @@ def verify_run(run):
         elif latest_ui_summary is not None or (
             (
                 run_state == "tested"
-                or (run_started is not None and latest_summary is not None and run_state != "testing_interrupted")
+                or (
+                    run_started is not None
+                    and (latest_summary is not None or latest_ui_suite_summary is not None)
+                    and run_state != "testing_interrupted"
+                )
             )
             and ui_checks_path.is_file()
         ):

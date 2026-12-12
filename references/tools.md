@@ -38,7 +38,9 @@ python3 "$SKILL_DIR/scripts/harness.py" doctor --cache "$PROJECT_DIR/.harness/bi
 ```bash
 python3 "$SKILL_DIR/scripts/benchmark_gold.py" generate "$PROJECT_DIR" "$PROJECT_DIR/inputs/F1.json" --metric F1
 python3 "$SKILL_DIR/scripts/benchmark_gold.py" validate "$PROJECT_DIR" --metric F1
-python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR" --metric F1
+python3 "$SKILL_DIR/scripts/benchmark_gold.py" generate "$PROJECT_DIR" "$PROJECT_DIR/inputs/UI.json" --metric UI
+python3 "$SKILL_DIR/scripts/benchmark_gold.py" validate "$PROJECT_DIR" --metric UI
+python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR" --metric F1 --metric UI
 python3 "$SKILL_DIR/scripts/harness.py" verify "$RUN_DIR"
 python3 "$SKILL_DIR/scripts/harness.py" report "$RUN_DIR"
 ```

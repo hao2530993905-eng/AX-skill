@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import base64
 from collections import Counter
 import html
 import json
@@ -7,6 +10,98 @@ from urllib.parse import quote
 
 from .core import HarnessError, now, read_json, relative_file, verify_run
 from .metric_gold import METRIC_NAMES
+
+_IMAGE_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+_STATUS_SEVERITY = {
+    "invalid": 5,
+    "failed": 4,
+    "blocked": 3,
+    "skipped": 2,
+    "passed": 1,
+    "not_evaluated": 0,
+}
+
+
+def _exec_error_count(value) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (list, tuple)):
+        return len(value)
+    return 0
+
+
+def _has_business_cases(business_dict) -> bool:
+    if not isinstance(business_dict, dict) or not business_dict:
+        return False
+    total = business_dict.get("total")
+    if isinstance(total, int) and not isinstance(total, bool):
+        return total > 0
+    metrics = business_dict.get("metrics")
+    if isinstance(metrics, dict) and any(isinstance(v, dict) for v in metrics.values()):
+        return True
+    status = business_dict.get("status")
+    return bool(status) and status != "not_evaluated"
+
+
+def _resolve_overall_status(business_dict, ui_suite_dict, overall_status=None) -> str:
+    if isinstance(overall_status, str) and overall_status.strip():
+        return overall_status.strip()
+    biz_status = str(business_dict.get("status") or "not_evaluated") if business_dict else "not_evaluated"
+    if not ui_suite_dict:
+        return biz_status
+    ui_status = str(ui_suite_dict.get("status") or "not_evaluated")
+    if not _has_business_cases(business_dict):
+        return ui_status
+    if _STATUS_SEVERITY.get(ui_status, 4) > _STATUS_SEVERITY.get(biz_status, 4):
+        return ui_status
+    return biz_status
+
+
+def _ui_metrics_has_rendered_data(ui_metrics) -> bool:
+    if not isinstance(ui_metrics, dict):
+        return False
+    if ui_metrics.get("checkpoints"):
+        return True
+    metrics = ui_metrics.get("metrics")
+    if not isinstance(metrics, dict) or not metrics:
+        return False
+    for name in ("S1", "U1", "U2"):
+        item = metrics.get(name)
+        if not isinstance(item, dict):
+            continue
+        if item.get("degraded"):
+            return True
+        if item.get("status") not in (None, "not_applicable"):
+            return True
+        for key in (
+            "applicable_count",
+            "not_applicable_count",
+            "invalid_count",
+            "passed_count",
+            "failed_count",
+        ):
+            val = item.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                return True
+    return False
+
+
+def _event_kind(event) -> str:
+    if not isinstance(event, dict):
+        return "unknown"
+    raw = event.get("kind")
+    if raw is None or raw == "":
+        raw = event.get("type")
+    return str(raw) if raw not in (None, "") else "unknown"
 
 
 def esc(value):
@@ -24,7 +119,19 @@ def _safe_json_pretty(payload):
         return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=True, default=str)
 
 
-def links(artifacts, root):
+def _image_data_uri(resolved: Path, suffix: str) -> str | None:
+    mime = _IMAGE_MIME_TYPES.get(suffix)
+    if not mime:
+        return None
+    try:
+        raw = resolved.read_bytes()
+    except OSError:
+        return None
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+def links(artifacts, root, *, external_assets: bool = False):
     if not isinstance(artifacts, (list, tuple)):
         return ""
     parts = []
@@ -44,11 +151,24 @@ def links(artifacts, root):
                 continue
         except (HarnessError, OSError, TypeError, ValueError):
             continue
-        if Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-            parts.append(
-                f'<a class="image-link" href="{url(path)}"><img loading="lazy" src="{url(path)}" '
-                f'alt="原始截图 {esc(checksum[:12])}"></a>'
-            )
+        suffix = Path(path).suffix.lower()
+        if suffix in _IMAGE_MIME_TYPES:
+            if external_assets:
+                parts.append(
+                    f'<a class="image-link" href="{url(path)}" data-path="{esc(path)}">'
+                    f'<img loading="lazy" src="{url(path)}" alt="原始截图 {esc(checksum[:12])}"></a>'
+                )
+            else:
+                data_uri = _image_data_uri(resolved, suffix)
+                if data_uri is None:
+                    continue
+                parts.append(
+                    f'<figure class="image-link" data-path="{esc(path)}" style="margin:12px 0">'
+                    f'<img loading="lazy" src="{data_uri}" data-path="{esc(path)}" '
+                    f'alt="原始截图 {esc(checksum[:12])}">'
+                    f'<figcaption style="font:11px Menlo,monospace;color:var(--muted);margin-top:4px">'
+                    f'{esc(path)}</figcaption></figure>'
+                )
         else:
             parts.append(f'<a class="file" href="{url(path)}">{esc(Path(path).name)}</a>')
     return "".join(parts)
@@ -114,7 +234,12 @@ def _render_ui_metric_cards(ui_metrics):
             )
             formula_ver = formula.get("u2_formula_version")
             if item.get("degraded"):
-                reason = item.get("degraded_reason") or item.get("lpips_status") or "lpips_missing"
+                reason = (
+                    item.get("degraded_reason")
+                    or formula.get("degraded_reason")
+                    or item.get("lpips_status")
+                    or "lpips_missing"
+                )
                 extra_lines.append(
                     f'<span class="ui-degraded-badge" style="color:var(--orange);font-weight:600">'
                     f'降级: {esc(reason)}</span>'
@@ -134,33 +259,155 @@ def _render_ui_metric_cards(ui_metrics):
     return cards
 
 
-def render_metrics(business, ui_metrics=None):
+def _render_ui_suite_card(ui_suite):
+    if not isinstance(ui_suite, dict) or not ui_suite:
+        return ""
+    metric_label = str(ui_suite.get("metric") or "UI")
+    status = str(ui_suite.get("status") or "not_evaluated")
+    counts = ui_suite.get("counts") if isinstance(ui_suite.get("counts"), dict) else {}
+    passed = counts.get("passed", 0)
+    failed = counts.get("failed", 0)
+    blocked = counts.get("blocked", 0)
+    invalid = counts.get("invalid", 0)
+    skipped = counts.get("skipped", 0)
+    total = ui_suite.get("total", 0)
+    rate = _fmt_pct(ui_suite.get("pass_rate"))
+    err_count = _exec_error_count(ui_suite.get("execution_errors"))
+    if status == "passed":
+        badge_style = (
+            "border:1px solid var(--green);color:var(--green);"
+            "padding:1px 6px;font:10px Menlo,monospace"
+        )
+    elif status in {"failed", "invalid", "blocked"}:
+        badge_style = (
+            "border:1px solid var(--orange);color:var(--orange);"
+            "padding:1px 6px;font:10px Menlo,monospace"
+        )
+    else:
+        badge_style = (
+            "border:1px solid var(--line);color:var(--muted);"
+            "padding:1px 6px;font:10px Menlo,monospace"
+        )
+    return (
+        f'<div class="metric-card metric-card-ui-suite" data-metric="{esc(metric_label)}">'
+        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">'
+        f'<strong>{esc(metric_label)} 套件</strong>'
+        f'<span class="ui-suite-status" style="{badge_style}">{esc(status)}</span>'
+        f'</div>'
+        f'<span>通过 {esc(passed)}/{esc(total)} ({esc(rate)})</span>'
+        f'<span>失败 {esc(failed)} · 阻断 {esc(blocked)} · 无效 {esc(invalid)} · 跳过 {esc(skipped)}</span>'
+        f'<span>清理/进程错误 {esc(err_count)}</span>'
+        f'</div>'
+    )
+
+
+def render_metrics(
+    business,
+    ui_metrics=None,
+    *,
+    ui_suite=None,
+    overall_status=None,
+    pytest_args=None,
+    warnings=None,
+):
     business_dict = business if isinstance(business, dict) else {}
+    ui_suite_dict = ui_suite if isinstance(ui_suite, dict) and ui_suite else None
+    business_ran = _has_business_cases(business_dict)
+    ui_only = ui_suite_dict is not None and not business_ran
+    full_run = ui_suite_dict is not None and business_ran
+    run_mode = "ui-only" if ui_only else ("full" if full_run else "business-only")
+
     metrics = business_dict.get("metrics") or {}
-    ui_cards = _render_ui_metric_cards(ui_metrics)
-    if not business_dict and not ui_cards:
+    show_ui_cards = ui_suite_dict is not None or _ui_metrics_has_rendered_data(ui_metrics)
+    ui_cards = _render_ui_metric_cards(ui_metrics) if show_ui_cards else []
+    ui_suite_card = _render_ui_suite_card(ui_suite_dict) if ui_suite_dict is not None else ""
+
+    notices = []
+    if isinstance(ui_metrics, dict) and ui_cards:
+        u2_meta = (ui_metrics.get("metrics") or {}).get("U2") or {}
+        formula = ui_metrics.get("formula") if isinstance(ui_metrics.get("formula"), dict) else {}
+        if u2_meta.get("degraded"):
+            reason = (
+                u2_meta.get("degraded_reason")
+                or formula.get("degraded_reason")
+                or u2_meta.get("lpips_status")
+                or "lpips_missing"
+            )
+            notices.append(
+                f'<p class="ui-degraded-notice" style="margin:8px 0;padding:8px 12px;'
+                f'border-left:3px solid var(--orange);background:#f5ebe6;font-size:12px">'
+                f'<strong>U2 降级模式（degraded_reason={esc(reason)}）</strong>：'
+                f'当前环境缺少 LPIPS/PyTorch 视觉依赖，U2 已自动回退至 SSIM/PSNR 降级评分；'
+                f'如需完整三指标评估，请执行 <code>uv sync --extra visual</code> 或 '
+                f'<code>pip install \'.[visual]\'</code>。</p>'
+            )
+
+    clean_pytest_args = (
+        [str(arg) for arg in pytest_args]
+        if isinstance(pytest_args, (list, tuple)) and pytest_args
+        else []
+    )
+    if clean_pytest_args:
+        notices.append(
+            f'<p class="pytest-args-banner" style="margin:8px 0;padding:8px 12px;'
+            f'border-left:3px solid var(--green);background:#ebece3;font-size:12px">'
+            f'<strong>pytest_args:</strong> <code>{esc(" ".join(clean_pytest_args))}</code></p>'
+        )
+
+    merged_warnings = []
+    if isinstance(warnings, (list, tuple)):
+        raw_warnings = list(warnings)
+    else:
+        raw_warnings = []
+        if isinstance(business_dict.get("warnings"), (list, tuple)):
+            raw_warnings.extend(business_dict["warnings"])
+        if isinstance((ui_suite_dict or {}).get("warnings"), (list, tuple)):
+            raw_warnings.extend(ui_suite_dict["warnings"])
+    for warn in raw_warnings:
+        if isinstance(warn, dict):
+            merged_warnings.append(warn)
+    for warn in merged_warnings:
+        code = warn.get("code", "warning")
+        msg = warn.get("message") or code
+        notices.append(
+            f'<p class="diagnostic-warning-banner" style="margin:8px 0;padding:8px 12px;'
+            f'border-left:3px solid var(--orange);background:#f5ebe6;font-size:12px;color:var(--orange)">'
+            f'<strong>诊断警告 [{esc(code)}]</strong>：{esc(msg)}</p>'
+        )
+
+    if not business_dict and not ui_suite_card and not ui_cards and not notices:
         return ""
     cards = []
-    for name in METRIC_NAMES:
-        item = metrics.get(name)
-        if isinstance(item, dict):
-            rate = _fmt_pct(item.get("pass_rate"))
-            cards.append(
-                f'<div class="metric-card metric-card-business" data-metric="{esc(name)}">'
-                f'<strong>{esc(name)}</strong>'
-                f'<span>通过 {esc(item.get("passed", 0))}/{esc(item.get("total", 0))} ({esc(rate)})</span>'
-                f'<span>失败 {esc(item.get("failed", 0))} · 阻断 {esc(item.get("blocked", 0))} · 无效 {esc(item.get("invalid", 0))} · 跳过 {esc(item.get("skipped", 0))}</span>'
-                f'<span>清理/进程错误 {esc(item.get("execution_errors", 0))}</span>'
-                f'</div>'
-            )
-        else:
-            cards.append(
-                f'<div class="metric-card metric-card-business" data-metric="{esc(name)}">'
-                f'<strong>{esc(name)}</strong>'
-                f'<span>未选择 / 未运行</span>'
-                f'</div>'
-            )
+    if not ui_only:
+        for name in METRIC_NAMES:
+            item = metrics.get(name)
+            if isinstance(item, dict):
+                rate = _fmt_pct(item.get("pass_rate"))
+                cards.append(
+                    f'<div class="metric-card metric-card-business" data-metric="{esc(name)}">'
+                    f'<strong>{esc(name)}</strong>'
+                    f'<span>通过 {esc(item.get("passed", 0))}/{esc(item.get("total", 0))} ({esc(rate)})</span>'
+                    f'<span>失败 {esc(item.get("failed", 0))} · 阻断 {esc(item.get("blocked", 0))} · 无效 {esc(item.get("invalid", 0))} · 跳过 {esc(item.get("skipped", 0))}</span>'
+                    f'<span>清理/进程错误 {esc(item.get("execution_errors", 0))}</span>'
+                    f'</div>'
+                )
+            else:
+                cards.append(
+                    f'<div class="metric-card metric-card-business" data-metric="{esc(name)}">'
+                    f'<strong>{esc(name)}</strong>'
+                    f'<span>未选择 / 未运行</span>'
+                    f'</div>'
+                )
+    if ui_suite_card:
+        cards.append(ui_suite_card)
     cards.extend(ui_cards)
+
+    mode_note = (
+        '<p class="ui-only-note" style="margin:6px 0 10px;font-size:12px;color:var(--muted)">'
+        '本次为仅 UI 套件运行，未选择 F1/F2/D1/D3/D4 业务指标。</p>'
+        if ui_only
+        else ""
+    )
 
     details = []
     if isinstance(ui_metrics, dict) and ui_cards:
@@ -173,21 +420,47 @@ def render_metrics(business, ui_metrics=None):
         )
 
     heading_parts = []
-    if business_dict:
+    if ui_only:
+        heading_title = "UI 套件与界面评分汇总"
+        resolved_status = _resolve_overall_status(business_dict, ui_suite_dict, overall_status)
         heading_parts.append(
-            f'metric-cases v2 · 总体 {esc(business_dict.get("status", "not_evaluated"))} · '
-            f'通过率 {esc(_fmt_pct(business_dict.get("pass_rate")))}'
+            f'metric-cases v2 · UI 套件 {esc(resolved_status)} · '
+            f'通过率 {esc(_fmt_pct(ui_suite_dict.get("pass_rate")))}'
         )
+    elif full_run:
+        heading_title = "业务指标与 UI 评分汇总"
+        resolved_status = _resolve_overall_status(business_dict, ui_suite_dict, overall_status)
+        heading_parts.append(
+            f'metric-cases v2 · 总体 {esc(resolved_status)} · '
+            f'业务通过率 {esc(_fmt_pct(business_dict.get("pass_rate")))} · '
+            f'UI 套件通过率 {esc(_fmt_pct(ui_suite_dict.get("pass_rate")))}'
+        )
+    else:
+        heading_title = "业务指标与 UI 评分汇总"
+        if business_dict:
+            resolved_status = _resolve_overall_status(business_dict, None, overall_status)
+            heading_parts.append(
+                f'metric-cases v2 · 总体 {esc(resolved_status)} · '
+                f'通过率 {esc(_fmt_pct(business_dict.get("pass_rate")))}'
+            )
     if isinstance(ui_metrics, dict) and ui_cards:
         u2_meta = (ui_metrics.get("metrics") or {}).get("U2") or {}
+        formula = ui_metrics.get("formula") if isinstance(ui_metrics.get("formula"), dict) else {}
         if u2_meta.get("degraded"):
-            heading_parts.append(f'UI: {esc(u2_meta.get("degraded_reason") or "lpips_missing")}')
+            reason = (
+                u2_meta.get("degraded_reason")
+                or formula.get("degraded_reason")
+                or "lpips_missing"
+            )
+            heading_parts.append(f'UI: {esc(reason)}')
         else:
             heading_parts.append("UI: S1/U1/U2")
     heading_meta = " · ".join(heading_parts)
     return (
-        f'<article class="attempt metrics-summary">'
-        f'<div class="attempt-heading"><h3>业务指标与 UI 评分汇总</h3><span>{heading_meta}</span></div>'
+        f'<article class="attempt metrics-summary" data-run-mode="{esc(run_mode)}">'
+        f'<div class="attempt-heading"><h3>{heading_title}</h3><span>{heading_meta}</span></div>'
+        f'{"".join(notices)}'
+        f'{mode_note}'
         f'<div class="metrics-grid">{"".join(cards)}</div>{"".join(details)}</article>'
     )
 
@@ -263,7 +536,7 @@ def _lookup_candidate_capture(check_id, case_id, ui_captures, case_captures, cas
     return cap if isinstance(cap, dict) else None
 
 
-def _render_ui_evidence_block(check_id, gold_check, ui_cp, capture, run_path):
+def _render_ui_evidence_block(check_id, gold_check, ui_cp, capture, run_path, *, external_assets: bool = False):
     label = (gold_check or {}).get("label") or (ui_cp or {}).get("label") or ""
     heading_label = f"{check_id} — {label}" if label else check_id
     capture_status = (ui_cp or {}).get("capture_status") or (capture or {}).get("capture_status") or "missing"
@@ -297,8 +570,8 @@ def _render_ui_evidence_block(check_id, gold_check, ui_cp, capture, run_path):
         if isinstance(capture.get("before_ax"), dict) and isinstance(capture["before_ax"].get("path"), str):
             c_artifacts.append(capture["before_ax"])
 
-    b_html = links(b_artifacts, run_path) or '<span class="muted">无 B 参考证据</span>'
-    c_html = links(c_artifacts, run_path) or '<span class="muted">无 C 采集证据</span>'
+    b_html = links(b_artifacts, run_path, external_assets=external_assets) or '<span class="muted">无 B 参考证据</span>'
+    c_html = links(c_artifacts, run_path, external_assets=external_assets) or '<span class="muted">无 C 采集证据</span>'
     return (
         f'<div class="checkpoint">'
         f'<div class="checkpoint-heading"><strong>{esc(heading_label)}</strong>'
@@ -334,7 +607,7 @@ def _resolve_ui_metrics(run, results):
 
 
 def _event_summary(event):
-    kind = event.get("kind")
+    kind = _event_kind(event)
     if kind == "candidate_delivered":
         ident = event.get("identity") if isinstance(event.get("identity"), dict) else {}
         return f'{ident.get("bundle_id", "")} · {event.get("candidate_source", "")}'.strip(" ·")
@@ -349,6 +622,9 @@ def _event_summary(event):
             flags.append("allow_validated")
         if event.get("tests_root_present"):
             flags.append("tests_override")
+        pytest_args = event.get("pytest_args")
+        if isinstance(pytest_args, list) and pytest_args:
+            flags.append(f"pytest_args={' '.join(str(a) for a in pytest_args)}")
         suffix = f' · {", ".join(flags)}' if flags else ""
         return f'{event.get("mode", "")} · metrics={metrics or "none"} · {len(event.get("selected_cases") or [])} cases{suffix}'
     if kind == "case_executed":
@@ -356,16 +632,44 @@ def _event_summary(event):
     if kind == "business_summary":
         biz = event.get("business") if isinstance(event.get("business"), dict) else {}
         return f'{biz.get("status", "")} · pass_rate={_fmt_pct(biz.get("pass_rate"))}'
+    if kind == "ui_suite_summary":
+        suite = event.get("ui_suite") if isinstance(event.get("ui_suite"), dict) else event
+        status = suite.get("status", "")
+        counts = suite.get("counts") if isinstance(suite.get("counts"), dict) else {}
+        total = suite.get("total")
+        passed = counts.get("passed", 0)
+        pass_rate = _fmt_pct(suite.get("pass_rate"))
+        err_count = _exec_error_count(suite.get("execution_errors"))
+        parts = []
+        if status not in (None, ""):
+            parts.append(str(status))
+        if not isinstance(total, bool) and isinstance(total, int):
+            parts.append(f"{passed}/{total}")
+        parts.append(f"pass_rate={pass_rate}")
+        if err_count:
+            parts.append(f"errors={err_count}")
+        return " · ".join(parts)
     if kind == "ui_metrics_summary":
         metrics = event.get("metrics") if isinstance(event.get("metrics"), dict) else {}
+        formula = event.get("formula") if isinstance(event.get("formula"), dict) else {}
         parts = []
         for name in ("S1", "U1", "U2"):
             item = metrics.get(name)
             if isinstance(item, dict):
                 val = _fmt_score(item.get("mean_score")) if item.get("mean_score") is not None else item.get("status", "—")
-                suffix = " (lpips_missing)" if name == "U2" and item.get("degraded") else ""
+                reason = (
+                    item.get("degraded_reason")
+                    or formula.get("degraded_reason")
+                    or item.get("lpips_status")
+                    or "lpips_missing"
+                )
+                suffix = f" ({reason})" if name == "U2" and item.get("degraded") else ""
                 parts.append(f"{name}={val}{suffix}")
         return " · ".join(parts)
+    if kind == "diagnostic_warning":
+        code = event.get("code", "warning")
+        msg = event.get("message", "")
+        return f"{code} · {msg}".strip(" ·")
     summary = event.get("code", event.get("error", ""))
     return "" if summary is None else str(summary)
 
@@ -391,15 +695,15 @@ def _safe_read_json_dict(path: Path):
     return parsed if isinstance(parsed, dict) else None
 
 
-def report(run):
+def report(run, *, external_assets: bool = False):
     events = _safe_read_events(run)
-    case_events = [event for event in events if event.get("kind") == "case_executed"]
+    case_events = [event for event in events if _event_kind(event) == "case_executed"]
     issues = [
         event
         for event in events
-        if event.get("kind") == "capture_gap"
+        if _event_kind(event) in {"capture_gap", "diagnostic_warning"}
         or (
-            event.get("kind") == "case_executed"
+            _event_kind(event) == "case_executed"
             and (event.get("status") != "passed" or bool(event.get("execution_errors")))
         )
     ]
@@ -407,10 +711,22 @@ def report(run):
     result_path = run.path / "harness_run.json"
     results = _safe_read_json_dict(result_path)
     ui_metrics = _resolve_ui_metrics(run, results)
+    ui_suite = (
+        results.get("ui_suite")
+        if isinstance(results, dict)
+        and isinstance(results.get("ui_suite"), dict)
+        and results.get("ui_suite")
+        else None
+    )
+    overall_status = (
+        results.get("overall_status")
+        if isinstance(results, dict) and isinstance(results.get("overall_status"), str)
+        else None
+    )
 
     timeline = []
     for index, event in enumerate(events):
-        kind = str(event.get("kind", "unknown"))
+        kind = _event_kind(event)
         summary = _event_summary(event)
         payload = _safe_json_pretty(event)
         search_text = " ".join(
@@ -423,7 +739,7 @@ def report(run):
             f'data-search="{esc(search_text)}">'
             f'<span class="sequence">{index + 1:05d}</span><div class="event-body">'
             f'<div class="event-heading"><strong>{esc(kind)}</strong><time>{esc(event.get("recorded_at", ""))}</time></div>'
-            f'<p>{esc(summary)}</p>{links(event.get("artifacts", []), run.path)}'
+            f'<p>{esc(summary)}</p>{links(event.get("artifacts", []), run.path, external_assets=external_assets)}'
             f'<details><summary>原始字段与证据引用</summary><pre>{esc(payload)}</pre></details></div></article>'
         )
 
@@ -448,6 +764,7 @@ def report(run):
 
         checks_by_case: dict[str, list[str]] = {}
         global_checks: list[str] = []
+        placed_check_ids: set[str] = set()
         for check in gold_ui_checks:
             if not isinstance(check, dict) or "id" not in check:
                 continue
@@ -460,6 +777,16 @@ def report(run):
             )
             if cid not in ui_cp_by_id and cid not in ui_captures and not has_case_fallback:
                 continue
+            placed_check_ids.add(cid)
+            if case_ref:
+                checks_by_case.setdefault(str(case_ref), []).append(cid)
+            else:
+                global_checks.append(cid)
+        for cid, cp in ui_cp_by_id.items():
+            if cid in placed_check_ids:
+                continue
+            placed_check_ids.add(cid)
+            case_ref = cp.get("case_id")
             if case_ref:
                 checks_by_case.setdefault(str(case_ref), []).append(cid)
             else:
@@ -487,7 +814,7 @@ def report(run):
                         case_files.append({"path": rel, "sha256": ""})
                 except (HarnessError, OSError, TypeError, ValueError):
                     continue
-            files_html = links(case_files, run.path)
+            files_html = links(case_files, run.path, external_assets=external_assets)
 
             msg_parts = []
             if case.get("message"):
@@ -510,6 +837,7 @@ def report(run):
                         case_id_counts,
                     ),
                     run.path,
+                    external_assets=external_assets,
                 )
                 for chk_id in checks_by_case.get(cid, [])
             ]
@@ -530,6 +858,7 @@ def report(run):
                     ui_cp_by_id.get(chk_id),
                     ui_captures.get(chk_id) if isinstance(ui_captures.get(chk_id), dict) else None,
                     run.path,
+                    external_assets=external_assets,
                 )
                 for chk_id in global_checks
             ]
@@ -540,6 +869,25 @@ def report(run):
                 f'{"".join(global_blocks)}</article>'
             )
 
+    run_pytest_args = (
+        results.get("pytest_args")
+        if isinstance(results, dict) and "pytest_args" in results
+        else run.manifest.get("pytest_args")
+    )
+    run_warnings = None
+    if isinstance(results, dict):
+        if isinstance(results.get("warnings"), list):
+            run_warnings = results["warnings"]
+        else:
+            combined_warnings = []
+            biz_w = results.get("business", {}).get("warnings") if isinstance(results.get("business"), dict) else None
+            if isinstance(biz_w, list):
+                combined_warnings.extend(biz_w)
+            ui_w = ui_suite.get("warnings") if isinstance(ui_suite, dict) else None
+            if isinstance(ui_w, list):
+                combined_warnings.extend(ui_w)
+            if combined_warnings:
+                run_warnings = combined_warnings
     manifest = _safe_json_pretty(run.manifest)
     template = Path(__file__).with_name("assets") / "report.html"
     css = template.with_suffix(".css").read_text(encoding="utf-8")
@@ -558,10 +906,17 @@ def report(run):
         "CSS": css,
         "SCRIPT": script,
         "RESULT_LINK": '<a href="harness_run.json">harness_run.json ↗</a>' if results else "",
-        "METRICS": render_metrics(results.get("business") if isinstance(results, dict) else None, ui_metrics),
+        "METRICS": render_metrics(
+            results.get("business") if isinstance(results, dict) else None,
+            ui_metrics,
+            ui_suite=ui_suite,
+            overall_status=overall_status,
+            pytest_args=run_pytest_args,
+            warnings=run_warnings,
+        ),
         "COMPARISONS": "".join(comparisons) or '<p class="empty">尚无正式评测用例结果。</p>',
         "ISSUES": "".join(
-            f'<li><code>{esc(item.get("code", item.get("case_id", item.get("kind", "unknown"))))}</code>'
+            f'<li><code>{esc(item.get("code", item.get("case_id", _event_kind(item))))}</code>'
             f'<span>{esc(item.get("recorded_at", ""))}</span></li>'
             for item in issues
         )
@@ -571,8 +926,9 @@ def report(run):
     content = re.sub(r"{{([A-Z_]+)}}", lambda match: replacements[match.group(1)], content)
     path = run.path / "report.html"
     path.write_text(content, encoding="utf-8")
-    return {
+    output = {
         "path": str(path),
+        "external_assets": bool(external_assets),
         "events": len(events),
         "cases": len(case_events),
         "passed": passed_count,
@@ -582,3 +938,8 @@ def report(run):
         "business": results.get("business") if isinstance(results, dict) else None,
         "ui_metrics": ui_metrics,
     }
+    if ui_suite is not None:
+        output["ui_suite"] = ui_suite
+    if overall_status is not None:
+        output["overall_status"] = overall_status
+    return output

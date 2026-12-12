@@ -5,7 +5,6 @@ This validates the Skill's pipeline, not any office application's business behav
 import json
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -117,14 +116,20 @@ def make_inputs(project):
         doc = {"gold_id": "TOOL_PIPELINE_FIXTURE", "version": "v1", "cases": cases,
                "files": {"tests/test_program.py": str(source.relative_to(project))},
                "minimums": {"F1": 2, "F2": 1, "D1": 1, "D3": 1, "D4": 1},
-               "minimums_reason": "Synthetic infrastructure smoke suite only; not a target-app benchmark."}
+               "minimums_reason": "Synthetic infrastructure smoke suite only; not a target-app benchmark.",
+               "minimums_per_metric_reasons": {
+                   m: "A minimal synthetic infrastructure fixture, never evidence for target-app coverage."
+                   for m in CASES},
+               "gui_coverage_reason": "This infrastructure fixture is a command-line executable with no graphical user interface."}
         write_json(project / f"inputs/{metric}.json", doc)
 
 
-def test_generate_validate_and_replay_on_b_then_optionally_package(project):
+def test_generate_validate_and_replay_on_b_preserves_partial_package(project):
     make_inputs(project)
     cli("readiness.py", "lock", project)
-    for metric in CASES:
+    # The tool fixture has no GUI; it must not pass the new GUI-only F2 gate.
+    metrics = ("F1", "D1", "D3", "D4")
+    for metric in metrics:
         cli("benchmark_gold.py", "generate", project, project / f"inputs/{metric}.json", "--metric", metric)
         result = cli("benchmark_gold.py", "validate", project, "--metric", metric)
         assert result["status"] == "validated"
@@ -137,15 +142,15 @@ def test_generate_validate_and_replay_on_b_then_optionally_package(project):
     assert Path(reported["path"]).is_file()
     # B replay succeeds while catalogs are merely validated; packaging is optional.
     assert read_json(project / "benchmark_gold/manifest.json")["metrics"]["F1"]["status"] == "validated"
-    cli("benchmark_gold.py", "freeze", project)
-    gold = metric_gold.MetricGold(project / "benchmark_gold", formal=True)
-    assert gold.manifest["status"] == "frozen"
+    for metric in metrics:
+        cli("benchmark_gold.py", "freeze", project, "--metric", metric)
+    gold = metric_gold.MetricGold(project / "benchmark_gold")
+    assert gold.manifest["status"] == "draft"
     assert gold.manifest["original_a"] is None
-    destination = project / "gold.zip"
-    cli("benchmark_gold.py", "export", project, destination)
-    with zipfile.ZipFile(destination) as archive:
-        assert "benchmark_gold/manifest.json" in archive.namelist()
-        assert not any("history/" in name for name in archive.namelist())
+    assert gold.data_interfaces == read_json(project / "data-interfaces.json")
+    result = cli("benchmark_gold.py", "export", project, project / "gold.zip", success=False)
+    assert "F2" in result.stderr
+    assert not (project / "gold.zip").exists()
     app = readiness.config(project)["reference"]
     # A new reference artifact must invalidate authoring until reverified and rebound.
     (Path(app) / "Contents/new.txt").write_text("new build")
@@ -169,7 +174,8 @@ def test_original_plan_status_and_diagnostic_run_are_reused_on_b(project):
     app = readiness.config(project)["reference"]
     planned = cli("benchmark_gold.py", "plan", project, "--metric", "F1", "--reference", app)
     assert planned["status"] == "planned"
-    assert planned["default_minimums"]["F1"] == 100
+    assert planned["default_minimums"]["F1"] == 250
+    assert planned["default_ui_minimum"] == 10
     cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
     status = cli("benchmark_gold.py", "status", project)
     assert status["metrics"]["F1"]["status"] == "draft"

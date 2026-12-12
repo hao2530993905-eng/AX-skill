@@ -31,14 +31,18 @@ from .core import (
 )
 from . import macos
 from .metric_gold import (
+    ALL_CATALOG_METRICS,
+    BUSINESS_METRIC_NAMES,
     FORMAT,
-    METRIC_NAMES,
     SCHEMA_VERSION,
     STATUSES,
+    UI_SUITE_METRIC,
     MetricGold,
     _merge_brand_tokens,
     _sanitize_staged_ax_document,
     f1_dependencies_sha256,
+    is_ui_suite_metric,
+    metric_evidence_subdir,
     seal,
     update_ui_checks,
     validate_catalogs,
@@ -47,6 +51,60 @@ from .report import report as generate_report
 from .ui_scoring import summarize_v2_ui_metrics
 
 _SUITE_EXCLUDE_NAMES = frozenset({".DS_Store", "__pycache__", ".pytest_cache"})
+CONSECUTIVE_TIMEOUT_THRESHOLD = 3
+_STATUS_SEVERITY = {
+    "invalid": 5,
+    "failed": 4,
+    "blocked": 3,
+    "skipped": 2,
+    "passed": 1,
+    "not_evaluated": 0,
+}
+
+
+def _is_timeout_result(item: dict) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if item.get("timed_out") is True:
+        return True
+    for err in item.get("execution_errors") or ():
+        if isinstance(err, dict) and err.get("stage") in {"timeout", "process_timeout"}:
+            return True
+    return False
+
+
+def _detect_consecutive_timeout_warnings(
+    results,
+    *,
+    threshold: int = CONSECUTIVE_TIMEOUT_THRESHOLD,
+) -> list[dict]:
+    warnings: list[dict] = []
+    streak: list[str] = []
+
+    def _flush() -> None:
+        if len(streak) >= threshold:
+            warnings.append({
+                "code": "consecutive_timeouts",
+                "severity": "warning",
+                "threshold": threshold,
+                "count": len(streak),
+                "cases": list(streak),
+                "message": (
+                    f"连续 {len(streak)} 个用例执行超时（{', '.join(streak)}），"
+                    "请检查被测应用是否卡死、弹窗阻塞、桌面锁屏或 AX/权限异常"
+                ),
+            })
+        streak.clear()
+
+    for item in results or ():
+        if not isinstance(item, dict):
+            continue
+        if _is_timeout_result(item):
+            streak.append(str(item.get("case_id") or item.get("id") or "unknown"))
+        else:
+            _flush()
+    _flush()
+    return warnings
 
 
 def _check_pytest_available() -> None:
@@ -203,7 +261,7 @@ def _reap_launched_pids(pids_file: Path, *, cache_dir=None) -> list[dict]:
 
 def aggregate(results) -> dict:
     metrics = {}
-    for metric in METRIC_NAMES:
+    for metric in BUSINESS_METRIC_NAMES:
         matching = [r for r in results if r.get("metric") == metric]
         if matching:
             counts = {s: sum(r.get("status") == s for r in matching) for s in STATUSES}
@@ -217,7 +275,11 @@ def aggregate(results) -> dict:
 
 
 def summarize_business_results(results) -> dict:
-    items = [r for r in (results or []) if isinstance(r, dict)]
+    items = [
+        r
+        for r in (results or [])
+        if isinstance(r, dict) and r.get("metric") in BUSINESS_METRIC_NAMES
+    ]
     metrics = aggregate(items)
     counts = {s: sum(r.get("status") == s for r in items) for s in STATUSES}
     total = len(items)
@@ -236,7 +298,7 @@ def summarize_business_results(results) -> dict:
         status = "passed"
     else:
         status = "failed"
-    return {
+    summary = {
         "schema_version": SCHEMA_VERSION,
         "format": FORMAT,
         "status": status,
@@ -246,23 +308,136 @@ def summarize_business_results(results) -> dict:
         "pass_rate": round(counts["passed"] / total, 4) if total else None,
         "metrics": metrics,
     }
+    warnings = _detect_consecutive_timeout_warnings(items)
+    if warnings:
+        summary["warnings"] = warnings
+    return summary
 
 
-def _terminate(process):
+def summarize_ui_suite_results(results) -> dict | None:
+    items = [
+        r
+        for r in (results or [])
+        if isinstance(r, dict) and r.get("metric") == UI_SUITE_METRIC
+    ]
+    if not items:
+        return None
+    counts = {s: sum(r.get("status") == s for r in items) for s in STATUSES}
+    total = len(items)
+    exec_errors: list[dict] = []
+    for r in items:
+        raw_errs = r.get("execution_errors")
+        if isinstance(raw_errs, list):
+            for err in raw_errs:
+                if isinstance(err, dict):
+                    entry = dict(err)
+                    if "case_id" not in entry and r.get("case_id") is not None:
+                        entry["case_id"] = r["case_id"]
+                    exec_errors.append(entry)
+                else:
+                    exec_errors.append({"case_id": r.get("case_id"), "error": str(err)})
+        elif raw_errs:
+            exec_errors.append({"case_id": r.get("case_id"), "error": str(raw_errs)})
+    if counts["invalid"] > 0 or exec_errors:
+        status = "invalid"
+    elif counts["failed"] > 0:
+        status = "failed"
+    elif counts["blocked"] > 0:
+        status = "blocked"
+    elif counts["passed"] == 0 and counts["skipped"] == total:
+        status = "skipped"
+    elif counts["passed"] == total:
+        status = "passed"
+    else:
+        status = "failed"
+    return {
+        "metric": UI_SUITE_METRIC,
+        "status": status,
+        "counts": counts,
+        "total": total,
+        "pass_rate": round(counts["passed"] / total, 4),
+        "cases": [str(r.get("case_id") or "") for r in items],
+        "execution_errors": exec_errors,
+    }
+
+
+def overall_execution_status(business, ui_suite) -> str:
+    biz_status = (
+        str(business.get("status") or "not_evaluated")
+        if isinstance(business, dict)
+        else "not_evaluated"
+    )
+    if ui_suite is None:
+        return biz_status
+    ui_status = (
+        str(ui_suite.get("status") or "not_evaluated")
+        if isinstance(ui_suite, dict)
+        else "not_evaluated"
+    )
+    biz_total = business.get("total", 0) if isinstance(business, dict) else 0
+    if not isinstance(biz_total, int) or isinstance(biz_total, bool):
+        biz_total = 0
+    if biz_total == 0:
+        return ui_status
+    if _STATUS_SEVERITY.get(ui_status, 4) > _STATUS_SEVERITY.get(biz_status, 4):
+        return ui_status
+    return biz_status
+
+
+def _terminate(process, *, dump_traceback: bool = True):
     if process.poll() is not None:
         return
+    if dump_traceback and os.name == "posix" and hasattr(signal, "SIGUSR1"):
+        try:
+            os.kill(process.pid, signal.SIGUSR1)
+        except OSError:
+            pass
+        else:
+            try:
+                process.wait(timeout=0.35)
+                return
+            except subprocess.TimeoutExpired:
+                pass
     if os.name == "posix":
-        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
     else:
         process.terminate()
     try:
         process.wait(timeout=3)
     except subprocess.TimeoutExpired:
         if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
         else:
             process.kill()
         process.wait(timeout=3)
+
+
+def _extract_timeout_traceback(log_path: Path, *, max_chars: int = 4000) -> str | None:
+    if not log_path.is_file():
+        return None
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    banner = "[harness] case "
+    search_start = text.rfind(banner)
+    section = text[search_start:] if search_start >= 0 else text
+    markers = ("Current thread 0x", "Thread 0x", "Timeout (")
+    positions = [section.find(marker) for marker in markers if marker in section]
+    if not positions:
+        return None
+    excerpt = section[min(positions):].strip()
+    if not excerpt:
+        return None
+    if len(excerpt) > max_chars:
+        excerpt = excerpt[:max_chars] + "\n...[truncated]"
+    return excerpt
 
 
 def _select_cases(gold: MetricGold, metrics=None, case_ids=None):
@@ -274,7 +449,10 @@ def _select_cases(gold: MetricGold, metrics=None, case_ids=None):
             "指标重复或尚未生成",
         )
     else:
-        candidate_metrics = list(gold.catalogs)
+        candidate_metrics = [m for m in ALL_CATALOG_METRICS if m in gold.catalogs]
+        for extra in gold.catalogs:
+            if extra not in candidate_metrics:
+                candidate_metrics.append(extra)
         require(bool(candidate_metrics), "指标重复或尚未生成")
     all_cases = [c for m in candidate_metrics for c in gold.catalogs[m]["cases"]]
     known = {c["id"] for c in all_cases}
@@ -289,6 +467,9 @@ def _select_cases(gold: MetricGold, metrics=None, case_ids=None):
     else:
         selected_metrics = candidate_metrics
     return selected_metrics, selected
+
+
+select_cases = _select_cases
 
 
 def _resolve_source_suite(gold: MetricGold, metric: str, node: str, tests_root=None) -> Path:
@@ -416,22 +597,35 @@ def _execute_single_case(
         "GOLD_DIR": str(gold.path),
         "GOLD_CASE_JSON": json.dumps(case, ensure_ascii=False),
         "GOLD_CASE_RESULT": str(result_path),
+        "GOLD_CASE_LOG": str(work / "pytest.log"),
         "GOLD_UI_CAPTURE_DIR": str(ui_capture_dir),
         "GOLD_LAUNCHED_PIDS_FILE": str(launched_pids_path),
         "BLACKBOX_RESULTS_FILE": str(toolkit_path),
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONFAULTHANDLER": "1",
         "PYTHONPATH": os.pathsep.join([scripts, str(suite_root)]),
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }
+    effective_capture_ui_ref = bool(capture_ui_ref and is_ui_suite_metric(metric))
+    required_formal_metrics = (
+        ALL_CATALOG_METRICS
+        if UI_SUITE_METRIC in gold.catalogs
+        else BUSINESS_METRIC_NAMES
+    )
+    allowed_formal_states = {"validated", "frozen"} if allow_validated else {"frozen"}
+    ui_checks_ready = (
+        UI_SUITE_METRIC not in required_formal_metrics
+        or (hasattr(gold, "ui_owned_checks") and bool(gold.ui_owned_checks()))
+    )
     all_formal_ready = (
-        not capture_ui_ref
+        not effective_capture_ui_ref
         and not inspect_draft
-        and set(METRIC_NAMES) <= gold.catalogs.keys()
+        and set(required_formal_metrics) <= gold.catalogs.keys()
         and all(
-            gold.manifest.get("metrics", {}).get(m, {}).get("status")
-            in ({"validated", "frozen"} if allow_validated else {"frozen"})
-            for m in METRIC_NAMES
+            gold.manifest.get("metrics", {}).get(m, {}).get("status") in allowed_formal_states
+            for m in required_formal_metrics
         )
+        and ui_checks_ready
     )
     if all_formal_ready:
         env.pop("GOLD_INSPECT_DRAFT", None)
@@ -441,7 +635,7 @@ def _execute_single_case(
         env["GOLD_ALLOW_VALIDATED"] = "1"
     else:
         env.pop("GOLD_ALLOW_VALIDATED", None)
-    if capture_ui_ref:
+    if effective_capture_ui_ref:
         env["GOLD_CAPTURE_UI_REF"] = "1"
     else:
         env.pop("GOLD_CAPTURE_UI_REF", None)
@@ -466,12 +660,25 @@ def _execute_single_case(
     pytest_check_plugin = _pytest_check_plugin_module()
     if pytest_check_plugin:
         command.extend(["-p", pytest_check_plugin])
-    command.extend([node, *(pytest_args or [])])
+    extra_pytest_args = [str(arg) for arg in (pytest_args or ())]
+    command.extend([node, *extra_pytest_args])
 
-    write_json(work / "command.json", {"command": command, "cwd": str(suite_root), "started_at": now()})
+    write_json(
+        work / "command.json",
+        {
+            "command": command,
+            "pytest_args": extra_pytest_args,
+            "cwd": str(suite_root),
+            "started_at": now(),
+        },
+    )
     reap_errors: list[dict] = []
+    case_timeout = case.get("timeout", 120)
+    timed_out = False
+    log_path = work / "pytest.log"
+    log_path.write_text("", encoding="utf-8")
     try:
-        with (work / "pytest.log").open("w", encoding="utf-8") as log_handle:
+        with log_path.open("a", encoding="utf-8") as log_handle:
             process = subprocess.Popen(
                 command,
                 cwd=suite_root,
@@ -481,21 +688,62 @@ def _execute_single_case(
                 start_new_session=True,
             )
             try:
-                code = process.wait(timeout=case.get("timeout", 120))
+                code = process.wait(timeout=case_timeout)
             except subprocess.TimeoutExpired:
+                timed_out = True
+                log_handle.flush()
+                log_handle.write(
+                    f"\n[harness] case {case['id']} timed out after {case_timeout}s; "
+                    "sending SIGUSR1 for Python traceback dump\n"
+                )
+                log_handle.flush()
                 _terminate(process)
                 code = None
-                prior = read_json(result_path) if result_path.exists() else {}
-                if prior.get("stage") == "call":
+                try:
+                    prior = read_json(result_path) if result_path.exists() else {}
+                except (OSError, ValueError):
+                    prior = {}
+                if not isinstance(prior, dict):
+                    prior = {}
+                hung_stage = prior.get("last_stage") or prior.get("stage") or "import"
+                stages = prior.get("stages") if isinstance(prior.get("stages"), list) else []
+                call_completed = (
+                    prior.get("stage") == "call"
+                    and prior.get("status") not in (None, "not_evaluated")
+                )
+                if call_completed:
                     prior.setdefault("execution_errors", []).append({
                         "stage": "process_timeout",
-                        "error": "业务阶段已结束，但进程未在时限内清理完成",
+                        "hung_stage": hung_stage,
+                        "error": f"业务阶段已结束，但进程未在时限内清理完成（停滞阶段: {hung_stage}，超时阈值: {case_timeout}s）",
                     })
+                    prior["timed_out"] = True
+                    prior["timeout_stage"] = hung_stage
+                    prior["last_stage"] = hung_stage
+                    if stages:
+                        prior["stages"] = stages
                 else:
                     prior = {
                         "status": "invalid",
-                        "execution_errors": [],
-                        "message": "用例执行超时；仅终止本次进程组",
+                        "stage": hung_stage,
+                        "last_stage": hung_stage,
+                        "stages": stages,
+                        "timed_out": True,
+                        "timeout_stage": hung_stage,
+                        "execution_errors": [
+                            {
+                                "stage": "timeout",
+                                "hung_stage": hung_stage,
+                                "error": (
+                                    f"用例执行超时（停滞阶段: {hung_stage}，超时阈值: {case_timeout}s）；"
+                                    "仅终止本次进程组"
+                                ),
+                            }
+                        ],
+                        "message": (
+                            f"用例执行超时（停滞阶段: {hung_stage}，超时阈值: {case_timeout}s）；"
+                            "仅终止本次进程组"
+                        ),
                     }
                 write_json(result_path, prior)
     finally:
@@ -510,17 +758,28 @@ def _execute_single_case(
             "message": "pytest 未生成执行结果，请查看 pytest.log",
         }
     )
+    if timed_out:
+        tb_excerpt = _extract_timeout_traceback(work / "pytest.log")
+        if tb_excerpt:
+            record["timeout_traceback"] = tb_excerpt
+            existing_msg = str(record.get("message") or "")
+            if tb_excerpt not in existing_msg:
+                record["message"] = f"{existing_msg}\n\n{tb_excerpt}".strip()
     if code not in (0, None) and record.get("status") == "passed" and not record.get("execution_errors"):
         record["execution_errors"] = [{"stage": "process", "error": f"pytest exit={code}"}]
     if reap_errors:
         record.setdefault("execution_errors", []).extend(reap_errors)
 
     scanned_caps = _scan_ui_capture_dir(ui_capture_dir)
-    merged_caps = {**scanned_caps, **(record.get("ui_captures") or {})}
-    if merged_caps:
-        record["ui_captures"] = merged_caps
-    elif "ui_captures" not in record:
+    raw_record_caps = record.get("ui_captures") if isinstance(record.get("ui_captures"), dict) else {}
+    if record.get("status") == "invalid":
+        ignored_ids = sorted(set(map(str, scanned_caps)) | set(map(str, raw_record_caps)))
         record["ui_captures"] = {}
+        if ignored_ids:
+            record["ignored_ui_captures"] = ignored_ids
+    else:
+        merged_caps = {**scanned_caps, **raw_record_caps}
+        record["ui_captures"] = merged_caps
 
     record.update(
         case_id=case["id"],
@@ -585,6 +844,14 @@ def _sanitize_archived_command(command_doc: dict, *, metric: str, gold_path: Pat
             else:
                 clean_cmd.append(token)
         sanitized["command"] = clean_cmd
+    raw_pytest_args = sanitized.get("pytest_args")
+    if isinstance(raw_pytest_args, list):
+        sanitized["pytest_args"] = [
+            _sanitize_archived_path_str(token, gold_path=gold_path)
+            if isinstance(token, str) and Path(token).is_absolute()
+            else token
+            for token in raw_pytest_args
+        ]
     sanitized["cwd"] = f"suites/{metric}"
     return sanitized
 
@@ -698,8 +965,9 @@ def _sanitize_archived_result(
     """Sanitize a case result record before writing into benchmark_gold/evidence/ or validation/."""
     clean = copy.deepcopy(result)
     case_id = str(clean.get("case_id", ""))
+    evidence_subdir = metric_evidence_subdir(metric)
     if "log" in clean:
-        clean["log"] = f"evidence/{metric}/{case_id}/pytest.log"
+        clean["log"] = f"evidence/{evidence_subdir}/{case_id}/pytest.log"
     if "test_root" in clean:
         clean["test_root"] = f"suites/{metric}"
     raw_caps = clean.get("ui_captures")
@@ -895,31 +1163,46 @@ def run_cases(
                 capture_ui_ref=capture_ui_ref,
             )
             results.append(record)
-            _merge_case_ui_captures(
-                all_ui_captures,
-                capture_owners,
-                case["id"],
-                record.get("ui_captures"),
-            )
-            write_json(
-                output_dir / "results.json",
-                {
-                    "candidate": str(candidate_path),
-                    "results": results,
-                    "metrics": aggregate(results),
-                    "business": summarize_business_results(results),
-                    "ui_captures": all_ui_captures,
-                },
-            )
+            if record.get("status") != "invalid":
+                _merge_case_ui_captures(
+                    all_ui_captures,
+                    capture_owners,
+                    case["id"],
+                    record.get("ui_captures"),
+                )
+            interim_business = summarize_business_results(results)
+            interim_ui_suite = summarize_ui_suite_results(results)
+            interim_warnings = _detect_consecutive_timeout_warnings(results)
+            interim_payload = {
+                "candidate": str(candidate_path),
+                "results": results,
+                "metrics": interim_business["metrics"],
+                "business": interim_business,
+                "warnings": interim_warnings,
+                "ui_captures": all_ui_captures,
+            }
+            if interim_ui_suite is not None:
+                interim_payload["ui_suite"] = interim_ui_suite
+                interim_payload["overall_status"] = overall_execution_status(
+                    interim_business, interim_ui_suite
+                )
+            write_json(output_dir / "results.json", interim_payload)
     business = summarize_business_results(results)
-    return {
+    ui_suite = summarize_ui_suite_results(results)
+    run_warnings = _detect_consecutive_timeout_warnings(results)
+    output_payload = {
         "candidate": str(candidate_path),
         "output": str(output_dir),
         "results": results,
         "metrics": business["metrics"],
         "business": business,
+        "warnings": run_warnings,
         "ui_captures": all_ui_captures,
     }
+    if ui_suite is not None:
+        output_payload["ui_suite"] = ui_suite
+        output_payload["overall_status"] = overall_execution_status(business, ui_suite)
+    return output_payload
 
 
 def _relativize_artifact(
@@ -1068,6 +1351,7 @@ def execute_run(
     candidate_relation = gold.candidate_relation(identity)
     resolved_tests_root = str(Path(tests_root).expanduser().resolve()) if tests_root else None
     tests_root_sha256 = _compute_tests_root_sha256(gold, selected_cases_objs, tests_root)
+    normalized_pytest_args = [str(arg) for arg in (pytest_args or ())]
     prefix = "blackbox" if mode == "blackbox" else "run"
 
     with lock(GLOBAL_LOCK):
@@ -1088,6 +1372,7 @@ def execute_run(
                 "selected_cases": selected_case_ids,
                 "tests_root": resolved_tests_root,
                 "tests_root_sha256": tests_root_sha256,
+                "pytest_args": normalized_pytest_args,
                 "inspect_draft": bool(inspect_draft),
                 "allow_validated": bool(allow_validated),
             })
@@ -1116,12 +1401,15 @@ def execute_run(
                 tests_root=resolved_tests_root,
                 tests_root_present=resolved_tests_root is not None,
                 tests_root_sha256=tests_root_sha256,
+                pytest_args=normalized_pytest_args,
                 gold_manifest_sha256=snapshot_gold.hash,
             )
 
             results: list[dict] = []
             all_ui_captures: dict[str, dict] = {}
             capture_owners: dict[str, str] = {}
+            timeout_streak: list[str] = []
+            streak_warned = False
             for case in selected_cases_objs:
                 work = run.path / "cases" / case["id"]
                 record = _execute_single_case(
@@ -1130,18 +1418,23 @@ def execute_run(
                     candidate_path,
                     work,
                     tests_root=tests_root,
-                    pytest_args=pytest_args,
+                    pytest_args=normalized_pytest_args,
                     cache_dir=cache_dir,
                     capture_ui_ref=False,
                     inspect_draft=bool(inspect_draft),
                     allow_validated=bool(allow_validated),
                 )
-                norm_caps, ui_artifacts = _normalize_case_ui_captures(
-                    record.get("ui_captures") or {},
-                    run.path,
-                    case_ui_dir=work / "ui",
-                )
-                record["ui_captures"] = norm_caps
+                if record.get("status") == "invalid":
+                    norm_caps: dict[str, dict] = {}
+                    ui_artifacts: list[dict] = []
+                    record["ui_captures"] = {}
+                else:
+                    norm_caps, ui_artifacts = _normalize_case_ui_captures(
+                        record.get("ui_captures") or {},
+                        run.path,
+                        case_ui_dir=work / "ui",
+                    )
+                    record["ui_captures"] = norm_caps
                 record["log"] = f"cases/{case['id']}/pytest.log"
 
                 sibling_artifacts: list[dict] = []
@@ -1161,12 +1454,13 @@ def execute_run(
                     *ui_artifacts,
                 ]
 
-                _merge_case_ui_captures(
-                    all_ui_captures,
-                    capture_owners,
-                    case["id"],
-                    norm_caps,
-                )
+                if record.get("status") != "invalid":
+                    _merge_case_ui_captures(
+                        all_ui_captures,
+                        capture_owners,
+                        case["id"],
+                        norm_caps,
+                    )
 
                 run.event(
                     "case_executed",
@@ -1177,16 +1471,46 @@ def execute_run(
                     execution_errors=record.get("execution_errors", []),
                     artifacts=case_artifacts,
                 )
+                if _is_timeout_result(record):
+                    timeout_streak.append(case["id"])
+                    if len(timeout_streak) >= CONSECUTIVE_TIMEOUT_THRESHOLD and not streak_warned:
+                        streak_warned = True
+                        run.event(
+                            "diagnostic_warning",
+                            code="consecutive_timeouts",
+                            severity="warning",
+                            threshold=CONSECUTIVE_TIMEOUT_THRESHOLD,
+                            count=len(timeout_streak),
+                            cases=list(timeout_streak),
+                            message=(
+                                f"连续 {len(timeout_streak)} 个用例执行超时（{', '.join(timeout_streak)}），"
+                                "请检查被测应用是否卡死、弹窗阻塞、桌面锁屏或 AX/权限异常"
+                            ),
+                        )
+                else:
+                    timeout_streak.clear()
+                    streak_warned = False
                 results.append(record)
                 completed_cases += 1
 
             business = summarize_business_results(results)
+            ui_suite = summarize_ui_suite_results(results)
+            overall = overall_execution_status(business, ui_suite)
+            run_warnings = _detect_consecutive_timeout_warnings(results)
+
             run.event(
                 "business_summary",
                 selected_metrics=selected_metrics,
                 selected_cases=selected_case_ids,
                 business=business,
             )
+            if ui_suite is not None:
+                run.event(
+                    "ui_suite_summary",
+                    selected_metrics=selected_metrics,
+                    selected_cases=selected_case_ids,
+                    ui_suite=ui_suite,
+                )
 
             ui_metrics = None
             if (gold_snapshot_dir / "ui_checks.json").is_file():
@@ -1226,18 +1550,23 @@ def execute_run(
                 "selected_cases": selected_case_ids,
                 "tests_root": resolved_tests_root,
                 "tests_root_sha256": tests_root_sha256,
+                "pytest_args": normalized_pytest_args,
                 "inspect_draft": bool(inspect_draft),
                 "allow_validated": bool(allow_validated),
                 "results": results,
                 "metrics": business["metrics"],
                 "business": business,
+                "warnings": run_warnings,
                 "ui_captures": all_ui_captures,
                 "ui_metrics": ui_metrics,
             }
+            if ui_suite is not None:
+                harness_run["ui_suite"] = ui_suite
+                harness_run["overall_status"] = overall
             write_json(run.path / "harness_run.json", harness_run)
             run.manifest["state"] = "tested"
             run.manifest["ended_at"] = now()
-            run.manifest["metrics"] = business["status"]
+            run.manifest["metrics"] = overall
             run.save()
         except BaseException:
             if completed_cases == 0:
@@ -1295,6 +1624,8 @@ def validate(
             "reference_b 的 app_sha256 或 bundle_id 与其他已验证指标或项目绑定不一致",
         )
 
+    is_ui = is_ui_suite_metric(metric)
+    evidence_subdir = metric_evidence_subdir(metric)
     work_root = project_dir / "replica/work/gold-validation"
     report_data = run_cases(
         gold,
@@ -1302,18 +1633,18 @@ def validate(
         work_root,
         metrics=[metric],
         cache_dir=cache_dir,
-        capture_ui_ref=True,
+        capture_ui_ref=is_ui,
     )
     MetricGold(path)  # Test execution must not modify the Gold definitions or source files.
 
-    successful = all(
+    successful = bool(report_data["results"]) and all(
         r.get("status") == "passed"
         and r.get("pytest_exit_code") == 0
         and not r.get("execution_errors")
         for r in report_data["results"]
     )
     validation_file = path / f"validation/{metric}.json"
-    evidence_metric_dir = path / "evidence" / metric
+    evidence_metric_dir = path / "evidence" / evidence_subdir
     manifest = copy.deepcopy(gold.manifest)
 
     if not successful:
@@ -1326,52 +1657,79 @@ def validate(
         seal(path, manifest)
         return {"status": "failed", **report_data}
 
+    # Decision 1A: only `validate(metric="UI")` harvests `ui_captures` into `ui_checks.json`.
     # Validate all captured UI checkpoints BEFORE mutating benchmark_gold/ (atomic commit).
-    captured_ui = report_data.get("ui_captures") or {}
     ui_checks_entries = []
-    for cid, cap in captured_ui.items():
-        require(isinstance(cap, dict), f"UI 检查点 {cid} 采集结果格式无效")
-        cap_status = cap.get("capture_status", "ok")
+    if is_ui:
+        for res in report_data["results"]:
+            case_id = str(res.get("case_id") or "")
+            case_caps = res.get("ui_captures")
+            require(
+                isinstance(case_caps, dict) and bool(case_caps),
+                f"UI 套件用例 {case_id} 验证通过但未通过 capture_ui_checkpoint(...) 采集任何 UI 检查点",
+            )
+            for cid, cap in case_caps.items():
+                require(isinstance(cap, dict), f"UI 检查点 {cid} 采集结果格式无效")
+                cap_status = cap.get("capture_status", "ok")
+                require(
+                    cap_status == "ok",
+                    f"UI 检查点 {cid} 采集状态异常（capture_status={cap_status!r}），禁止写入 Gold 真值",
+                )
+        captured_ui = report_data.get("ui_captures") or {}
         require(
-            cap_status == "ok",
-            f"UI 检查点 {cid} 采集状态异常（capture_status={cap_status!r}），禁止写入 Gold 真值",
+            isinstance(captured_ui, dict) and bool(captured_ui),
+            "UI 套件验证须至少采集 1 个 capture_status='ok' 的 UI 检查点",
         )
-        entry = {
-            "id": cid,
-            "case_id": cap.get("case_id"),
-            "metric": cap.get("metric") or metric,
-            "label": cap.get("label") or "",
-        }
-        if cap.get("ax") is not None:
-            entry["ax"] = cap["ax"]
-        if cap.get("before_ax") is not None:
-            entry["before_ax"] = cap["before_ax"]
-        if cap.get("images"):
-            entry["screenshots"] = cap["images"]
-        has_u1_evidence = (
-            cap.get("response_ms") is not None
-            or cap.get("before_ax") is not None
-            or isinstance(cap.get("state_changed"), bool)
-        )
-        if cap.get("window_ms") is not None and has_u1_evidence:
-            entry["window_ms"] = cap["window_ms"]
-        if cap.get("response_ms") is not None:
-            entry["observed_response_ms"] = cap["response_ms"]
-        if isinstance(cap.get("state_changed"), bool):
-            entry["state_changed"] = cap["state_changed"]
-        ui_checks_entries.append(entry)
+        for cid, cap in captured_ui.items():
+            require(isinstance(cap, dict), f"UI 检查点 {cid} 采集结果格式无效")
+            cap_status = cap.get("capture_status", "ok")
+            require(
+                cap_status == "ok",
+                f"UI 检查点 {cid} 采集状态异常（capture_status={cap_status!r}），禁止写入 Gold 真值",
+            )
+            cap_metric = cap.get("metric")
+            if cap_metric is not None:
+                require(
+                    cap_metric == UI_SUITE_METRIC,
+                    f"UI 检查点 {cid} metric 须为 {UI_SUITE_METRIC!r}，实际为 {cap_metric!r}",
+                )
+            entry = {
+                "id": cid,
+                "case_id": cap.get("case_id"),
+                "metric": UI_SUITE_METRIC,
+                "label": cap.get("label") or "",
+            }
+            if cap.get("ax") is not None:
+                entry["ax"] = cap["ax"]
+            if cap.get("before_ax") is not None:
+                entry["before_ax"] = cap["before_ax"]
+            if cap.get("images"):
+                entry["screenshots"] = cap["images"]
+            raw_change_reason = cap.get("state_change_reason")
+            clean_change_reason = (
+                raw_change_reason.strip()
+                if isinstance(raw_change_reason, str) and raw_change_reason.strip()
+                else None
+            )
+            has_u1_evidence = (
+                cap.get("response_ms") is not None
+                or cap.get("before_ax") is not None
+                or isinstance(cap.get("state_changed"), bool)
+                or clean_change_reason is not None
+            )
+            if cap.get("window_ms") is not None and has_u1_evidence:
+                entry["window_ms"] = cap["window_ms"]
+            if cap.get("response_ms") is not None:
+                entry["observed_response_ms"] = cap["response_ms"]
+            if isinstance(cap.get("state_changed"), bool):
+                entry["state_changed"] = cap["state_changed"]
+            if clean_change_reason is not None:
+                entry["state_change_reason"] = clean_change_reason
+            ui_checks_entries.append(entry)
 
     update_params = inspect.signature(update_ui_checks).parameters
     supports_capture_source = "capture_source" in update_params
-    has_stale_auto = bool(
-        supports_capture_source
-        and isinstance(gold.ui_checks, dict)
-        and any(
-            isinstance(c, dict) and c.get("metric") == metric and c.get("source") == "auto_capture"
-            for c in (gold.ui_checks.get("checks") or ())
-        )
-    )
-    should_update_ui = bool(ui_checks_entries) or has_stale_auto
+    should_update_ui = is_ui and bool(ui_checks_entries)
 
     backup_root = work_root / f".validate-backup-{uuid.uuid4().hex}"
     backup_root.mkdir(parents=True, exist_ok=True)
@@ -1382,7 +1740,7 @@ def validate(
     )
     tracked_dirs = (
         ("evidence_ui", path / "evidence/ui"),
-        (f"evidence_{metric}", evidence_metric_dir),
+        (f"evidence_{evidence_subdir}", evidence_metric_dir),
     )
     existed_files: dict[str, bool] = {}
     existed_dirs: dict[str, bool] = {}
@@ -1417,6 +1775,7 @@ def validate(
         manifest = copy.deepcopy(post_ui_gold.manifest)
 
         # Prune prior evidence for this metric before writing deterministic passing logs.
+        # On macOS APFS, `evidence/UI_suite` never collides with `evidence/ui`.
         if evidence_metric_dir.exists():
             shutil.rmtree(evidence_metric_dir)
 
@@ -1427,7 +1786,7 @@ def validate(
             for filename in ("pytest.log", "command.json", "result.json", "toolkit-results.json"):
                 source = Path(report_data["output"]) / result["case_id"] / filename
                 if source.is_file():
-                    relative = f"evidence/{metric}/{result['case_id']}/{filename}"
+                    relative = f"evidence/{evidence_subdir}/{result['case_id']}/{filename}"
                     destination = path / relative
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     if filename == "command.json":
@@ -1449,23 +1808,25 @@ def validate(
             )
             sanitized_entry["artifacts"] = copy.deepcopy(artifacts)
             archived_results.append(sanitized_entry)
-            for cid, cap in (sanitized_entry.get("ui_captures") or {}).items():
-                if isinstance(cap, dict):
-                    archived_ui_captures[str(cid)] = cap
+            if is_ui:
+                for cid, cap in (sanitized_entry.get("ui_captures") or {}).items():
+                    if isinstance(cap, dict):
+                        archived_ui_captures[str(cid)] = cap
 
-        for cid, cap in (report_data.get("ui_captures") or {}).items():
-            cid_str = str(cid)
-            if cid_str not in archived_ui_captures and isinstance(cap, dict):
-                archived_ui_captures[cid_str] = _sanitize_archived_ui_capture(
-                    cid_str, cap, gold_ui=post_ui_gold.ui, gold_path=path
-                )
+        if is_ui:
+            for cid, cap in (report_data.get("ui_captures") or {}).items():
+                cid_str = str(cid)
+                if cid_str not in archived_ui_captures and isinstance(cap, dict):
+                    archived_ui_captures[cid_str] = _sanitize_archived_ui_capture(
+                        cid_str, cap, gold_ui=post_ui_gold.ui, gold_path=path
+                    )
 
         meta = post_ui_gold.manifest["metrics"][metric]
         candidate_label = Path(report_data["candidate"]).name if isinstance(report_data.get("candidate"), str) else report_data.get("candidate")
         record = {
             **report_data,
             "candidate": candidate_label,
-            "output": f"evidence/{metric}",
+            "output": f"evidence/{evidence_subdir}",
             "results": archived_results,
             "ui_captures": archived_ui_captures,
             "definition_sha256": meta["definition_sha256"],

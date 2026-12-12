@@ -448,10 +448,10 @@ final class Dumper {
 
         var origin = windowOrigin
         if role == "AXWindow" && origin == nil { origin = attributes.frame?.origin }
-        if options.frames, let origin, !menuRoles.contains(role), let frame = attributes.frame {
-            let base = role == "AXWindow" && windowOrigin == nil ? CGPoint.zero : origin
+        if options.frames, let frame = attributes.frame {
+            let base = (role == "AXWindow" && windowOrigin == nil) ? CGPoint.zero : (origin ?? CGPoint.zero)
             let coords = [frame.minX - base.x, frame.minY - base.y, frame.width, frame.height]
-            if coords.allSatisfy({ $0.isFinite }) {
+            if coords.allSatisfy({ $0.isFinite && abs($0) < 1e9 }) {
                 result["frame"] = coords.map { Int($0.rounded()) }
             }
         }
@@ -661,6 +661,8 @@ func ready(_ options: Options) {
     let (_, pid) = runningApp(options)
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 2)
+    // 唤醒 Electron / Chromium / WebKit 等应用的无障碍树。
+    _ = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     let attributes = read(app, "App")
     guard attributes.unreadable["AXChildren"] == nil else { fail("AX readiness：目标窗口尚未出现") }
     guard !elements(of: app, "AXWindows").isEmpty else { fail("AX readiness：目标窗口尚未出现") }
@@ -768,6 +770,8 @@ func target(_ options: Options) -> (app: AXUIElement, pid: pid_t) {
     let pid = runningApp(options).pid
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 5)
+    // 唤醒 Electron / Chromium / WebKit 等应用的无障碍树。
+    _ = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     return (app, pid)
 }
 
@@ -875,20 +879,84 @@ func typeText(_ options: Options) {
     print("type\t\(options.positional[1].count)")
 }
 
-func point(_ app: AXUIElement, _ pid: pid_t, _ path: String) -> CGPoint {
-    guard let frame = resolve(app, path).attributes.frame, frame.width > 0, frame.height > 0 else {
-        fail("\(path) 没有可用的位置和大小")
+enum HitTestOutcome {
+    case ok(CGPoint)
+    case unavailable(String)
+}
+
+struct ResolvedPointTarget {
+    let element: AXUIElement
+    let attributes: Attributes
+    let outcome: HitTestOutcome
+    let scrolled: Bool
+}
+
+func pointIsOnScreen(_ point: CGPoint) -> Bool {
+    guard point.x.isFinite, point.y.isFinite else { return false }
+    var displayCount: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+        return point.x >= 0 && point.y >= 0
+    }
+    var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+    guard CGGetActiveDisplayList(displayCount, &displays, &displayCount) == .success, displayCount > 0 else {
+        return point.x >= 0 && point.y >= 0
+    }
+    return displays.prefix(Int(displayCount)).contains { CGDisplayBounds($0).contains(point) }
+}
+
+func hitTest(_ attributes: Attributes, pid: pid_t, path: String) -> HitTestOutcome {
+    guard let frame = attributes.frame,
+          frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
+          frame.width > 0, frame.height > 0 else {
+        return .unavailable("\(path) 没有可用的位置和大小")
     }
     let center = CGPoint(x: frame.midX, y: frame.midY)
+    let centerDesc = "(\(String(format: "%.0f", center.x)), \(String(format: "%.0f", center.y)))"
+    guard pointIsOnScreen(center) else {
+        return .unavailable("\(path) 中心点 \(centerDesc) 位于屏幕外或坐标为负")
+    }
     var hit: AXUIElement?
     let error = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(center.x), Float(center.y), &hit)
     guard error == .success, let hit else {
-        fail("读取 \(path) 中心点 (\(Int(center.x)), \(Int(center.y))) 处的元素失败：AXError \(error.rawValue)")
+        return .unavailable("读取 \(path) 中心点 \(centerDesc) 处的元素失败：AXError \(error.rawValue)")
     }
     var owner: pid_t = 0
     AXUIElementGetPid(hit, &owner)
-    guard owner == pid else { fail("\(path) 的中心点被其他进程（pid \(owner)）的窗口遮挡，或不在屏幕上") }
-    return center
+    guard owner == pid else {
+        return .unavailable("\(path) 的中心点 \(centerDesc) 被其他进程（pid \(owner)）的窗口遮挡，或不在屏幕上")
+    }
+    return .ok(center)
+}
+
+func resolvePointTarget(_ app: AXUIElement, _ pid: pid_t, _ path: String) -> ResolvedPointTarget {
+    let resolved = resolve(app, path)
+    let initial = hitTest(resolved.attributes, pid: pid, path: path)
+    if case .ok = initial {
+        return ResolvedPointTarget(
+            element: resolved.element, attributes: resolved.attributes, outcome: initial, scrolled: false)
+    }
+    // 中心点位于屏幕外/负坐标或 hit-test 失败（如 AXError -25200）时，尝试一次 AXScrollToVisible 并重算位置。
+    let scrollError = AXUIElementPerformAction(resolved.element, "AXScrollToVisible" as CFString)
+    if scrollError == .success {
+        usleep(100_000)
+        if case .ok(let refreshedAttrs) = readSafe(resolved.element, path) {
+            let retried = hitTest(refreshedAttrs, pid: pid, path: path)
+            return ResolvedPointTarget(
+                element: resolved.element, attributes: refreshedAttrs, outcome: retried, scrolled: true)
+        }
+    }
+    return ResolvedPointTarget(
+        element: resolved.element, attributes: resolved.attributes, outcome: initial, scrolled: false)
+}
+
+func point(_ app: AXUIElement, _ pid: pid_t, _ path: String) -> CGPoint {
+    let resolved = resolvePointTarget(app, pid, path)
+    switch resolved.outcome {
+    case .ok(let center):
+        return center
+    case .unavailable(let reason):
+        fail(reason)
+    }
 }
 
 func postMouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton, clicks: Int = 1,
@@ -905,15 +973,38 @@ func click(_ options: Options) {
     requirePostEventAccess()
     let (app, pid) = target(options)
     activate(app)
-    let path = options.positional[1], at = point(app, pid, path)
-    let (button, down, up): (CGMouseButton, CGEventType, CGEventType) = options.right
-        ? (.right, .rightMouseDown, .rightMouseUp) : (.left, .leftMouseDown, .leftMouseUp)
-    postMouse(.mouseMoved, at, .left)
-    for index in 1...options.count {
-        postMouse(down, at, button, clicks: index, flags: options.modifiers)
-        postMouse(up, at, button, clicks: index, flags: options.modifiers)
+    let path = options.positional[1]
+    let resolved = resolvePointTarget(app, pid, path)
+    switch resolved.outcome {
+    case .ok(let at):
+        let (button, down, up): (CGMouseButton, CGEventType, CGEventType) = options.right
+            ? (.right, .rightMouseDown, .rightMouseUp) : (.left, .leftMouseDown, .leftMouseUp)
+        postMouse(.mouseMoved, at, .left)
+        for index in 1...options.count {
+            postMouse(down, at, button, clicks: index, flags: options.modifiers)
+            postMouse(up, at, button, clicks: index, flags: options.modifiers)
+        }
+        print("\(options.right ? "right-click" : "click")\t\(path)")
+    case .unavailable(let reason):
+        let canFallbackPress = !options.right && options.count == 1 && options.modifiers.isEmpty
+        guard canFallbackPress else {
+            fail("\(reason)（右键/多次点击/修饰键点击不支持回退到 \(kAXPressAction)）")
+        }
+        let available = actions(resolved.element)
+        if !available.names.isEmpty && !available.names.contains(kAXPressAction) {
+            fail("\(reason)；且 \(path) 不支持回退动作 \(kAXPressAction)（可用动作：\(available.names.joined(separator: ", "))）")
+        }
+        let pressError = AXUIElementPerformAction(resolved.element, kAXPressAction as CFString)
+        guard pressError == .success else {
+            fail("\(reason)；回退执行 \(kAXPressAction) 亦失败：AXError \(pressError.rawValue)")
+        }
+        let scrollNote = resolved.scrolled ? "（已先尝试 AXScrollToVisible）" : ""
+        let roleNote = menuRoles.contains(resolved.attributes.role) ? "菜单元素 " : ""
+        FileHandle.standardError.write(
+            Data("提示：\(roleNote)\(path) 坐标点击不可用（\(reason)）\(scrollNote)，已回退执行 \(kAXPressAction)\n".utf8)
+        )
+        print("click\t\(path)\tfallback=\(kAXPressAction)")
     }
-    print("\(options.right ? "right-click" : "click")\t\(path)")
 }
 
 func clickPoint(_ options: Options) {

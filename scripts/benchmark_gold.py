@@ -22,15 +22,26 @@ from b_reference import assert_gold_binding, context
 from benchmark_harness import macos as harness_macos
 from benchmark_harness.core import lock, read_json, relative_file, require
 from benchmark_harness.metric_gold import (
+    ALL_CATALOG_METRICS,
+    BUSINESS_METRIC_NAMES,
+    DATA_INTERFACES_FILENAME,
     DEFAULT_MINIMUMS,
+    DEFAULT_UI_MINIMUM,
     FORMAT,
     METRIC_NAMES,
+    MINIMUM_SAFETY_FLOORS,
     MINIMUMS,
     SCHEMA_VERSION,
+    UI_MINIMUM_SAFETY_FLOOR,
+    UI_SUITE_EVIDENCE_SUBDIR,
+    UI_SUITE_METRIC,
     MetricGold,
+    _check_owner_metric,
     export as _export_gold,
     freeze as _freeze_gold,
     generate as _generate_gold,
+    is_ui_suite_metric,
+    metric_evidence_subdir,
     reset_reference as _reset_reference_gold,
     update_ui_checks as _update_ui_checks_gold,
 )
@@ -40,21 +51,29 @@ from common import file_digest_cache, nonempty
 LOCK_RELPATH = ".ax-skill/authoring.lock"
 
 __all__ = [
+    "ALL_CATALOG_METRICS",
+    "BUSINESS_METRIC_NAMES",
     "DEFAULT_MINIMUMS",
+    "DEFAULT_UI_MINIMUM",
     "FORMAT",
     "GOLD_SCHEMAS",
     "LOCK_RELPATH",
     "METRIC_NAMES",
     "MINIMUMS",
     "SCHEMA_VERSION",
+    "UI_MINIMUM_SAFETY_FLOOR",
+    "UI_SUITE_EVIDENCE_SUBDIR",
+    "UI_SUITE_METRIC",
     "check",
     "delivery_gate",
     "errors",
     "export",
     "freeze",
     "generate",
+    "is_ui_suite_metric",
     "local",
     "main",
+    "metric_evidence_subdir",
     "plan",
     "project_binding",
     "reset_reference",
@@ -196,7 +215,7 @@ def _check_existing_cross_metric_binding(
         if existing_binding is not None:
             require(
                 existing_binding == binding,
-                "B 构建、源码或开发记录已偏离 Gold project_binding；请执行 benchmark_gold.py reset-reference 后重新生成并验证",
+                "B 构建、源码或开发记录已偏离 Gold project_binding；请先执行 benchmark_gold.py reset-reference 后重新生成并验证",
             )
         if existing_ref is not None:
             _verify_identity_matches(existing_ref, ref_b_identity, "reference_b")
@@ -237,7 +256,12 @@ def _enrich_summary(gold: MetricGold, *, files_verified: bool = True) -> dict:
     data.setdefault("path", str(gold.path))
     data.setdefault("minimums", copy.deepcopy(gold.minimums))
     data.setdefault("minimums_reason", gold.minimums_reason)
+    data.setdefault("minimums_per_metric_reasons", copy.deepcopy(gold.minimums_per_metric_reasons))
+    data.setdefault("gui_coverage_reason", gold.gui_coverage_reason)
+    data.setdefault("ui_coverage_reason", gold.ui_coverage_reason)
+    data.setdefault("execution_coverage", copy.deepcopy(gold.execution_coverage))
     data.setdefault("ui_checks", copy.deepcopy(manifest.get("ui_checks")))
+    data.setdefault("data_interfaces", copy.deepcopy(manifest.get("data_interfaces")))
     data.setdefault("reference_b", copy.deepcopy(manifest.get("reference_b")))
     data.setdefault("original_a", copy.deepcopy(manifest.get("original_a")))
     data["files_verified"] = files_verified
@@ -246,9 +270,8 @@ def _enrich_summary(gold: MetricGold, *, files_verified: bool = True) -> dict:
             "project_binding",
             {
                 "schema_version": manifest["project_binding"].get("schema_version"),
-                "build_sha256": (manifest["project_binding"].get("build") or {}).get("sha256"),
-                "source_sha256": manifest["project_binding"].get("source_sha256"),
-                "ax_parity": manifest["project_binding"].get("ax_parity"),
+                "mode": manifest["project_binding"].get("mode"),
+                "fingerprints": copy.deepcopy(manifest["project_binding"].get("fingerprints")),
             },
         )
     return data
@@ -264,6 +287,15 @@ def summary(project) -> dict:
             "format": FORMAT,
             "path": str(directory),
             "minimums": dict(DEFAULT_MINIMUMS),
+            "ui_coverage_reason": None,
+            "ui_suite": {
+                "status": "not_configured",
+                "configured": False,
+                "case_count": 0,
+                "minimum": None,
+                "required_for_gui": False,
+                "ui_coverage_reason": None,
+            },
             "metrics": {
                 m: {"count": 0, "minimum": minimum, "missing": minimum, "status": "not_generated"}
                 for m, minimum in DEFAULT_MINIMUMS.items()
@@ -307,7 +339,7 @@ def check(project, *, metric=None) -> dict:
         selected = [metric] if isinstance(metric, str) else list(dict.fromkeys(metric))
         require(bool(selected), "核验至少需要指定一个指标")
         for name in selected:
-            require(name in METRIC_NAMES, f"未知指标：{name}")
+            require(name in ALL_CATALOG_METRICS, f"未知指标：{name}")
             require(name in gold.catalogs, f"尚未生成指标：{name}")
             status = (metrics_meta.get(name) or {}).get("status")
             if status == "frozen":
@@ -340,7 +372,7 @@ def errors(project) -> list[str]:
 
 
 def plan(project, metric=None, *, reference=None) -> dict:
-    require(metric is None or metric in METRIC_NAMES, f"未知指标：{metric}")
+    require(metric is None or metric in ALL_CATALOG_METRICS, f"未知指标：{metric}")
     project_path = _project_root(project)
     ref_b_identity = None
     orig_a = None
@@ -355,19 +387,26 @@ def plan(project, metric=None, *, reference=None) -> dict:
         ref_b_identity = harness_macos.app_identity(ref_b_path)
 
     current = summary(project_path)
+    raw_minimums = current.get("minimums")
     minimums = (
-        dict(current["minimums"])
-        if isinstance(current.get("minimums"), dict) and set(current["minimums"]) == set(METRIC_NAMES)
+        dict(raw_minimums)
+        if isinstance(raw_minimums, dict)
+        and set(BUSINESS_METRIC_NAMES) <= set(raw_minimums) <= set(ALL_CATALOG_METRICS)
         else dict(DEFAULT_MINIMUMS)
     )
-    selected = [metric] if metric else list(METRIC_NAMES)
+    ui_present = UI_SUITE_METRIC in (current.get("metrics") or {}) or UI_SUITE_METRIC in minimums
+    if metric is not None:
+        selected = [metric]
+    elif ui_present:
+        selected = list(ALL_CATALOG_METRICS)
+    else:
+        selected = list(BUSINESS_METRIC_NAMES)
     artifact_candidates = (
+        project_path / DATA_INTERFACES_FILENAME,
         project_path / ".ax-skill/project.json",
-        project_path / ".ax-skill/reference-lock.json",
         project_path / "testability/inventory.json",
         project_path / "testability/verification.json",
         project_path / "contracts/ax-contract.json",
-        project_path / "data-interfaces.json",
         project_path / "public-contract.md",
     )
     hints = [str(p) for p in artifact_candidates if p.exists()]
@@ -375,7 +414,8 @@ def plan(project, metric=None, *, reference=None) -> dict:
     for name in selected:
         meta = (current.get("metrics") or {}).get(name) or {}
         count = int(meta.get("count", 0))
-        minimum = int(minimums.get(name, DEFAULT_MINIMUMS[name]))
+        default_min = DEFAULT_UI_MINIMUM if name == UI_SUITE_METRIC else DEFAULT_MINIMUMS[name]
+        minimum = int(minimums.get(name, default_min))
         metrics_plan[name] = {
             "minimum": minimum,
             "count": count,
@@ -389,13 +429,22 @@ def plan(project, metric=None, *, reference=None) -> dict:
         "gold_status": current.get("status", "not_created"),
         "minimums": minimums,
         "default_minimums": dict(DEFAULT_MINIMUMS),
+        "minimum_safety_floors": dict(MINIMUM_SAFETY_FLOORS),
+        "default_ui_minimum": DEFAULT_UI_MINIMUM,
+        "ui_minimum_safety_floor": UI_MINIMUM_SAFETY_FLOOR,
         "metrics": metrics_plan,
+        "execution_coverage": current.get("execution_coverage"),
+        "ui_suite": current.get("ui_suite"),
+        "ui_coverage_reason": current.get("ui_coverage_reason"),
         "ui_checks": current.get("ui_checks"),
+        "data_interfaces": current.get("data_interfaces"),
         "optional_reference_material": hints,
         "guidance": (
-            "分别编写五套独立不重复的 metric-cases 用例（F1/F2/D1/D3/D4），"
-            "以已验收参考版 B（reference_b）为真值实测验证并采集 S1/U1/U2 界面基线；"
-            "项目契约与验证资料仅供参考。F2 须在同一实例连续组合至少两个不同 F1 功能。"
+            "分别编写五套独立不重复的业务 metric-cases 用例（F1/F2/D1/D3/D4，禁止调用 capture_ui_checkpoint），"
+            "并在 GUI 应用下独立编写 UI 套件（--metric UI，默认最低 10 条、安全下限 3 条，须调用 capture_ui_checkpoint "
+            "以在已验收参考版 B 上采集 S1/U1/U2 界面基线；若应用确无需 UI 套件须声明 ui_coverage_reason）。"
+            "B 的能力与契约资料仅供参考。F2 须在同一 GUI 实例连续组合至少两个不同 F1 功能；"
+            "F1 须覆盖真实 GUI 交互，并遵守 data-interfaces.json 公开数据接口契约。"
         ),
     }
     if ref_b_identity is not None:
@@ -425,7 +474,7 @@ def generate(
     )
     if _is_bound_project(project):
         if project_binding is not None:
-            require(project_binding == binding, "显式传入的 project_binding 与当前 B 锁版不一致")
+            require(project_binding == binding, "显式传入的 project_binding 与当前 B 锁版状态不一致")
         effective_orig_a = original_a if original_a is not None else orig_a
         effective_tokens = _derive_brand_tokens(ref_b_identity, project=project, extra=brand_tokens)
     else:
@@ -469,7 +518,7 @@ def update_ui_checks(
     )
     if _is_bound_project(project):
         if project_binding is not None:
-            require(project_binding == binding, "显式传入的 project_binding 与当前 B 锁版不一致")
+            require(project_binding == binding, "显式传入的 project_binding 与当前 B 锁版状态不一致")
         effective_orig_a = original_a if original_a is not None else orig_a
         effective_tokens = _derive_brand_tokens(ref_b_identity, project=project, extra=brand_tokens)
     else:
@@ -529,9 +578,20 @@ def validate(project, metric, reference=None, *, cache_dir=None) -> dict:
         ui_path = gold_dir / "ui_checks.json"
         if ui_path.is_file():
             existing_ui = read_json(ui_path)
+            case_to_metric: dict[str, str] = {}
+            if (gold_dir / "manifest.json").is_file():
+                try:
+                    loaded_gold = MetricGold(gold_dir)
+                    case_to_metric = {
+                        case["id"]: m
+                        for m, cat in loaded_gold.catalogs.items()
+                        for case in cat["cases"]
+                    }
+                except (OSError, ValueError, KeyError, TypeError):
+                    case_to_metric = {}
             has_stale_auto = any(
                 isinstance(c, dict)
-                and c.get("metric") == metric
+                and _check_owner_metric(c, case_to_metric) == metric
                 and c.get("source") == "auto_capture"
                 for c in (existing_ui.get("checks") or [])
             )
@@ -547,11 +607,20 @@ def validate(project, metric, reference=None, *, cache_dir=None) -> dict:
                     capture_source="auto_capture",
                 )
                 result["ui_checks"] = refreshed.get("ui_checks")
+    gold_dir = root(project)
+    if (gold_dir / "manifest.json").is_file():
+        try:
+            post_summary = MetricGold(gold_dir).summary()
+            result["execution_coverage"] = post_summary.get("execution_coverage")
+            result["ui_suite"] = post_summary.get("ui_suite")
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     readiness.binding(project)
     return result
 
 
 def freeze(project, metric=None) -> dict:
+    require_di = False
     if _is_bound_project(project):
         delivery_gate(project, require_delivered=True)
         gold = MetricGold(root(project))
@@ -562,10 +631,12 @@ def freeze(project, metric=None) -> dict:
         )
         _, ref_b_identity = _resolve_reference_b_with_identity(project, gold=gold)
         _verify_identity_matches(gold.manifest.get("reference_b"), ref_b_identity, "reference_b")
-    return _freeze_gold(project, metric)
+        require_di = True
+    return _freeze_gold(project, metric, require_data_interfaces=require_di)
 
 
 def export(project, destination) -> dict:
+    require_di = False
     if _is_bound_project(project):
         delivery_gate(project, require_delivered=True)
         gold = MetricGold(root(project), formal=True)
@@ -576,7 +647,8 @@ def export(project, destination) -> dict:
         )
         _, ref_b_identity = _resolve_reference_b_with_identity(project, gold=gold)
         _verify_identity_matches(gold.manifest.get("reference_b"), ref_b_identity, "reference_b")
-    return _export_gold(project, destination)
+        require_di = True
+    return _export_gold(project, destination, require_data_interfaces=require_di)
 
 
 def reset_reference(project, reference=None, *, reason=None, archive: bool = True) -> dict:
@@ -636,16 +708,23 @@ def _infer_formal_metrics(gold: MetricGold, metrics, case_ids):
 GENERATE_SCHEMA_HELP = (
     'document JSON 字段：\n'
     '{"gold_id"?: str, "version"?: str (默认 "v1"),\n'
-    ' "minimums"?: {"F1": int, "F2": int, "D1": int, "D3": int, "D4": int},\n'
-    ' "minimums_reason"?: str (自定义 minimums 时必填),\n'
+    ' "minimums"?: {"F1": int, "F2": int, "D1": int, "D3": int, "D4": int, "UI"?: int},\n'
+    ' "minimums_reason"?: str (偏离默认 250/80/150/150/40 或 UI<10 时必填具体理由，拒绝空泛占位词),\n'
+    ' "minimums_per_metric_reasons"?: {metric: str} (多能力项目压缩至安全下限 10/5/10/10/5 以下、UI<3 或 D1/D3<75 时逐指标必填),\n'
+    ' "gui_coverage_reason"?: str (F1 用例以 CLI/无头为主或 D1 低于 GUI 门槛时必填具体理由),\n'
+    ' "ui_coverage_reason"?: str (GUI 应用整包冻结/导出豁免独立 UI 套件时必填具体理由),\n'
     ' "references"?: [任意参考说明],\n'
     ' "files": {"tests/test_feature.py": "project_relative_source.py", ...},\n'
     ' "cases": [{"id": str, "goal": str, "preconditions": [str],\n'
     '            "steps": [str], "checks": [{"claim": str, "expected": JSON值}],\n'
     '            "test": "tests/test_feature.py::test_name", "timeout"?: 正数, "references"?: [...]}]}\n'
-    'F2: steps 改为 [{"f1_id": str, "action": str}, ...]，continuous 必须为 true。\n'
-    '默认最低数量 F1=100、F2=40、D1=40、D3=40、D4=40；未达标可保存草案，不能冻结。\n'
-    '输出 JSON；现成 B 项目校验 readiness 锁版与 reference_b。'
+    'F2: steps 改为 [{"f1_id": str, "action": str}, ...]，continuous 必须为 true 且须在真实 GUI 实例中运行。\n'
+    '独立 UI 套件（--metric UI，写入 metrics/UI.json 与 suites/UI/）：每条 UI 用例必须调用 capture_ui_checkpoint(...)；\n'
+    '业务指标（F1/F2/D1/D3/D4）生成时严格禁止调用 capture_ui_checkpoint(...)。\n'
+    '静态测试卫生门禁：禁止 @parametrize、禁止 capture_ui_checkpoint(..., state_changed=True) 硬编码、\n'
+    '禁止无轮询单次 assert ax.find(...)；项目存在 data-interfaces.json 时自动校验并锚定进 benchmark_gold/。\n'
+    '默认最低数量 F1=250、F2=80、D1=150、D3=150、D4=40、可选 UI=10（安全下限 3）；未达标可保存草案，不能冻结。\n'
+    '输出 JSON；现成 B 项目强制校验 readiness 锁版与 reference_b。'
 )
 
 UI_CHECKS_SCHEMA_HELP = (
@@ -654,12 +733,12 @@ UI_CHECKS_SCHEMA_HELP = (
     ' "u2"?: {"formula_version": "v1.0-three-metrics",\n'
     '         "weights": {"ssim": 0.35, "lpips": 0.35, "psnr": 0.30},\n'
     '         "normalization": {"ssim": "clip(x,0,1)", "lpips": "exp(-x/0.5)", "psnr": "clip((x-15)/30,0,1)"}},\n'
-    ' "checks": [{"id": str, "case_id"?: str|null, "metric"?: "F1|F2|D1|D3|D4"|null, "label"?: str,\n'
+    ' "checks": [{"id": str, "case_id"?: str|null, "metric"?: "F1|F2|D1|D3|D4|UI"|null, "label"?: str,\n'
     '             "s1"?: {"status": "applicable|not_applicable", "ax"?: "project_rel.ax.json", "assertions"?: [...]},\n'
-    '             "u1"?: {"status": "applicable|not_applicable", "window_ms"?: 2000, "observed_response_ms"?: num, "before_ax"?: str, "state_changed"?: bool},\n'
+    '             "u1"?: {"status": "applicable|not_applicable", "window_ms"?: 2000, "observed_response_ms"?: num, "before_ax"?: str, "state_changed"?: bool, "state_change_reason"?: str},\n'
     '             "u2"?: {"status": "applicable|not_applicable", "reference_images": ["project_rel.png", ...]}}]}\n'
     'CLI 默认按 check_id 合并（等价 --merge，不清空既有自动采证）；传 --replace 或 JSON "merge": false 可替换非冻结检查点；\n'
-    '可配合 --metric 限定单一指标范围，已冻结指标的检查点始终受保护不可覆盖或移除。\n'
+    '可配合 --metric（含 UI）限定单一指标范围，已冻结指标的检查点始终受保护不可覆盖或移除。\n'
     '输出 JSON；基于已验收参考版 B（reference_b）导入并封存 S1/U1/U2 界面基线。'
 )
 
@@ -680,16 +759,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     command_help = {
-        "plan": "查看 5 指标缺口、B 契约/验证资料及锁版状态（输出 JSON）",
-        "generate": "按指标生成或更新独立用例目录与测试套件（输入与输出 JSON）",
+        "plan": "查看 5 业务指标与独立 UI 套件缺口、B 契约/验证资料及锁版状态（输出 JSON）",
+        "generate": "按指标（F1/F2/D1/D3/D4/UI）生成或更新独立用例目录与测试套件（输入与输出 JSON）",
         "ui-checks": "导入或合并已验收参考版 B 的 S1/U1/U2 UI 基线检查点（输入与输出 JSON）",
-        "validate": "在已验收参考版 B 上实测验证单个指标并封存通过日志与 UI 基线（输出 JSON）",
+        "validate": "在已验收参考版 B 上实测验证单个指标（含 UI 套件）并封存通过日志与 UI 基线（输出 JSON）",
         "run": "仅在锁定 B 上使用原 pytest 执行器诊断或运行 Gold 用例（输出 JSON）",
-        "freeze": "在 B 验证通过后可选冻结满足最低数量的指标或全部 5 指标（输出 JSON）",
-        "export": "将全部冻结的 v2 Benchmark Gold 导出为干净的 .zip 归档（输出 JSON）",
+        "freeze": "在 B 验证通过后可选冻结满足最低数量的指标或整包（含 UI 套件）（输出 JSON）",
+        "export": "将全部冻结的 v2 Benchmark Gold（含已配置 UI 套件）导出为干净的 .zip 归档（输出 JSON）",
         "reset-reference": "原子归档旧状态、将全部指标降为 draft、清理旧验证/证据并重绑新版 reference_b（输出 JSON）",
         "check": "核验 v2 Gold 完整性、验证回执及 B 的 project_binding（输出 JSON）",
-        "status": "查看当前 Benchmark Gold 状态摘要（输出 JSON）",
+        "status": "查看当前 Benchmark Gold 状态摘要（含 UI 套件状态）（输出 JSON）",
     }
     for name in (
         "plan",
@@ -733,16 +812,16 @@ def _build_parser() -> argparse.ArgumentParser:
         if name in {"plan", "generate", "ui-checks", "validate", "freeze"}:
             command.add_argument(
                 "--metric",
-                choices=METRIC_NAMES,
+                choices=ALL_CATALOG_METRICS,
                 required=name in {"generate", "validate"},
-                help="目标指标（F1/F2/D1/D3/D4）",
+                help="目标指标（F1/F2/D1/D3/D4/UI）",
             )
         if name == "check":
             command.add_argument(
                 "--metric",
                 action="append",
-                choices=METRIC_NAMES,
-                help="仅核验所选指标，可重复；省略时核验全部已生成指标",
+                choices=ALL_CATALOG_METRICS,
+                help="仅核验所选指标（F1/F2/D1/D3/D4/UI），可重复；省略时核验全部已生成指标",
             )
         if name in {"plan", "generate", "ui-checks", "validate", "reset-reference"}:
             command.add_argument(
@@ -761,7 +840,12 @@ def _build_parser() -> argparse.ArgumentParser:
                 help="重置前将旧 manifest/validation/evidence 归档到 replica/gold-history/reference-reset/（默认启用；可用 --no-archive 跳过）",
             )
         if name == "run":
-            command.add_argument("--metric", action="append", choices=METRIC_NAMES, help="只运行所选指标，可重复")
+            command.add_argument(
+                "--metric",
+                action="append",
+                choices=ALL_CATALOG_METRICS,
+                help="只运行所选指标（F1/F2/D1/D3/D4/UI），可重复",
+            )
             command.add_argument("--case", action="append", help="只运行所选独立用例 ID，可重复")
             command.add_argument("--inspect-draft", action="store_true", help="仅诊断草案，不计入正式通过")
             command.add_argument("--output", type=Path, help="运行输出目录（默认 <project>/replica/work/gold-runs）")

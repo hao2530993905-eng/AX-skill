@@ -56,13 +56,30 @@ elif command == "export":
             "id": "body", "selector": {"role": "AXTextArea", "name": "Body", "ancestor": {"role": "AXGroup", "name": "Editor"}},
             "attributes": {"value": "Ω", "enabled": True}, "required_attributes": ["value"], "actions": ["AXPress"],
         }]}]})
-    write_json(root / "data-interfaces.json", {"schema_version": 1, "contract_version": "1.0", "application": "ToolFixture",
+    write_json(root / "data-interfaces.json", {"schema_version": 1, "interface_version": "1.0", "application": "ToolFixture",
+        "persistence_mode": "persistent_storage",
         "persistence": {"kind": "json-file", "location_resolution": "CLI argument", "read_boundary": "committed-storage",
                         "reload_semantics": "read file on every command"},
         "entities": {"Record": {"identity": "one record per file", "fields": {"text": "string"}, "references": []}},
-        "interfaces": [{"name": "cli", "entry": "EXEC read FILE", "parameters": {}, "returns": {"type": "object"}}],
-        "methods": [{"name": "record.read", "interface": "cli", "parameters": {}, "returns": {"text": "string"},
-                     "errors": [], "read_source": "committed-storage", "reload_semantics": "new process reads file"}]})
+        "entrypoints": [{"id": "cli", "kind": "cli", "invocation": "EXEC COMMAND FILE [VALUE]"}],
+        "response_envelope": {"format": "json", "fields": {"text": "string", "error": "string|null"}},
+        "settings_keys": {}, "format_enums": {},
+        "interfaces": [
+            {"name": "record.read", "category": "read", "entrypoint": "cli", "invocation": "EXEC read FILE",
+             "parameters": [{"name": "file", "type": "path", "required": True}],
+             "returns": {"type": "object", "fields": {"text": "string"}}, "storage_backed": True,
+             "errors": [], "read_source": "committed-storage", "reload_semantics": "new process reads file"},
+            {"name": "record.write", "category": "write", "entrypoint": "cli", "invocation": "EXEC write FILE VALUE",
+             "parameters": [{"name": "file", "type": "path", "required": True},
+                            {"name": "value", "type": "object", "required": True}],
+             "returns": {"type": "object", "fields": {"text": "string"}},
+             "errors": [{"code": "missing_parent"}], "read_source": "not-a-read"},
+            {"name": "record.export", "category": "export", "entrypoint": "cli", "invocation": "EXEC export FILE OUTPUT",
+             "parameters": [{"name": "file", "type": "path", "required": True},
+                            {"name": "output", "type": "path", "required": True}],
+             "returns": {"type": "object", "fields": {"exported": "boolean"}},
+             "errors": [], "read_source": "not-a-read"},
+        ]})
     (root / "public-contract.md").write_text("Synthetic tool fixture public contract, not evidence about any target app.\n")
     write_json(root / "testability/inventory.json", {"schema_version": 1, "capabilities": [{
         "id": "body", "description": "synthetic persisted record for tool validation", "status": "verified",

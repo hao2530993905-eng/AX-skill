@@ -6,42 +6,42 @@
   "files_sha256": {
     "scripts/benchmark_harness/__init__.py": "667d4a15b970b851e20d17510224670c14646cfb6d5a1e388ca6b9cc6da8bf41",
     "scripts/benchmark_harness/assets/report.css": "6b5072c12f47c0eaa8fe63a5742ff9b70a9c46e68a639a9ec62a23418c2780ec",
-    "scripts/benchmark_harness/assets/report.html": "5c149d138ee82cdcf10f30542d063e4e9f21a4db27296212a4c558a3fd0d2a2b",
+    "scripts/benchmark_harness/assets/report.html": "f952f5f94cfe2e1903c376f139ba596920b1f78594a67e368acb8ec74dcd5af8",
     "scripts/benchmark_harness/assets/report.js": "a1e69c7ad88075bc869a1b24c574a401fb9cff20f8c2c09174aed7459da476c8",
-    "scripts/benchmark_harness/core.py": "70c6d5bb14754ab03187c26582554916476b3a11b54855823622dddba4a0191b",
+    "scripts/benchmark_harness/core.py": "59d96d8b52e9da9a0b099f60ed3b96d3b99a2cfc743a05d47d0cdf296c56c2a2",
     "scripts/benchmark_harness/macos.py": "90e7c54b66479ba1ec332ef74a87d28881e32e268eba5e8caaf2ce1350efc7b6",
-    "scripts/benchmark_harness/metric_gold.py": "b0e1402f0c3b5c52160e69c7a694c476db4bbba10cd0d4de15cc6bdb194e07b4",
-    "scripts/benchmark_harness/metric_plugin.py": "90f7f8e525098e02afbe844b5da2b62be2c1e122a48dbe3f864e9b41d098ef39",
-    "scripts/benchmark_harness/metric_runner.py": "2d32ba9ee5c3460b27c93573ecc4a6482de493c6928b2befbf16079a27c7a087",
-    "scripts/benchmark_harness/native/ax.swift": "95e05945de0b94dde5bce4b215908ace3f6579c949ee46b930d63e143413f5a4",
+    "scripts/benchmark_harness/metric_gold.py": "d84500d6c889337fbd04bc3930e115d573c2369e5e3674a153aeca1684435a67",
+    "scripts/benchmark_harness/metric_plugin.py": "eed9fd75ea611aa4f92974044c32c28a713523fc5959d37e5a493484ee307a48",
+    "scripts/benchmark_harness/metric_runner.py": "79697e70d94968a69a377332912735156cb6bdaa5ebdde6dceb64bcf80eb8501",
+    "scripts/benchmark_harness/native/ax.swift": "44509957d5f012ef0767a852332f769d7a72f303804ccdd7ed9bd430fa90be7c",
     "scripts/benchmark_harness/native/environment.swift": "b93c314873d93eaab686686b17a82ae6fb2534f11466e12e96703735160270fa",
     "scripts/benchmark_harness/native/input.swift": "7c76c1ee4408b4c6e591755c85f3296b94c75d64cf687d3e428dc6d154a6a528",
     "scripts/benchmark_harness/native/process.swift": "45758be009184005ed200d02c12c43d25633309b5e31965d2227feb38087a871",
-    "scripts/benchmark_harness/report.py": "6a44c6f844962dd34c95fa1fa6f53c54d5eec4839b9e9fd5f996ea03ea6a79a4",
+    "scripts/benchmark_harness/report.py": "0141ebf881e194db320c9d22cb80bb7d938e91ff0cd76487b8dd806a9f55c61d",
     "scripts/benchmark_harness/rules.py": "16f088988fb66fa96c61457755f54162a536074bb3693dce5b42353e7aa82982",
-    "scripts/benchmark_harness/testkit/__init__.py": "a7f03129a8fea844ba9574cabf70e31800e3032fd92e299b34005afa2ed90df9",
-    "scripts/benchmark_harness/testkit/ax_helpers.py": "6e5128bbdd99316879fdd55b6da330fb263018213dd3dae5a466861968e5aa5c",
-    "scripts/benchmark_harness/testkit/gold_bridge.py": "deafc03d38c147699418b588716082e1cb09018004b9225f009b8dc035edd027",
-    "scripts/benchmark_harness/testkit/plugin.py": "5a237e174e15180a7259abf7c7e5f0007250d42f417ee61112e602704dd69a7a",
-    "scripts/benchmark_harness/testkit/verifier_helpers.py": "2f299fc000bbbd9b3ea2ecb459c8ad0e709fb14ca51265260a797be74678d889",
-    "scripts/benchmark_harness/ui_scoring.py": "1e8911260f4adb955943f7600e2f59ca7929461e560a149435bd523b62c8e3d9",
+    "scripts/benchmark_harness/testkit/__init__.py": "b5017f521b5359b3de94ae5f82200debf282a71bf8ca4c621245ae2fbb02ff4c",
+    "scripts/benchmark_harness/testkit/ax_helpers.py": "529755f88f569a26c8e11fe78738c3dc0865ba0c30b8900575426281661a6de0",
+    "scripts/benchmark_harness/testkit/gold_bridge.py": "d233d604a89ec59db0c19244610b3c8d337f9c93f9e98292f8994b4b6989e205",
+    "scripts/benchmark_harness/testkit/plugin.py": "3d324c66a820afc603f0b11fef5550155f0670f8f2c9e292874a847d19bfdb80",
+    "scripts/benchmark_harness/testkit/verifier_helpers.py": "95e8f249164b4d98146a53ef617ec112d856e7ced92a34443271597d7dc6106f",
+    "scripts/benchmark_harness/ui_scoring.py": "c428359c243106b361044411bb4b840af986d1665f64b5fc4f8a7ce5929ac65d",
     "scripts/common.py": "18074b89014046263a2ef6ed0112c4aca51efea37c8a0ddb8d41b09a67a34fdd",
-    "scripts/benchmark_harness/cli.py": "bbb1ad303a54fc3c640d58538a5064536a733c9bc89342fed83b3e2cbff59589",
+    "scripts/benchmark_harness/cli.py": "70d8d963cf33f0d105f1e6f307d304874ba39074c97a73f9e9080b983a6e83ad",
     "scripts/bootstrap.py": "ac41d03cb5db7540e82c839570e5d10d14567c71e45ff3ff0321ad6317fef8db"
   },
-  "adaptation": "Directly reuse original Gold producer, production reference, schema, testkit, native, scoring and report tools. Adapt only existing-B context/gates and B-only execution boundary; no external application evaluation workflow.",
+  "adaptation": "Directly reuse updated upstream Gold production, independent UI suite, AST/GUI coverage gates, public data-interface schema, testkit, native AX, scoring and reporting. Retain existing-B readiness and B-only execution; product preservation and data completeness are independently accepted.",
   "adapted_files": {
     "scripts/visual_diff.py": {
       "source_sha256": "c89a026cb20149916b1e990195173e44a6764bc661a01e4003d707bf223fb8b5",
       "changes": "Retain original image measurement/comparison helpers; replace A/B alignment and project-gate CLI with B screenshot diagnostics."
     },
     "scripts/install_d4_tools.sh": {
-      "source_sha256": "39ea8ccead98816cba34a007798a977728c8f7b8527600e196c07bee277074ec",
+      "source_sha256": "21bf23d248db2332ca24380a7de543f1a5da5a3f1086f9b90e20ab1228294b75",
       "changes": "Use independent software-ax-interface state directory; remove old project_runtime and original-app instructions."
     },
     "references/benchmark-gold-spec.md": {
-      "source_sha256": "ff7e9bac2d08b13e3c7af5376e374f391b9d77e8cb8fcfeffc7cf11c23e81004",
-      "changes": "Reuse original schema, metric boundaries, F2 rules, UI contracts and testkit documentation; replace A/C execution and project binding with B-only entrypoints."
+      "source_sha256": "287d9324a66f8ba14bcc111ad1b8d4d98f82927f79a0e5f242d49a9d652bfc07",
+      "changes": "Reuse updated schema, independent UI and public interface formats, quality gates and testkit. Adapt project binding and execution to B only; preserve B actual behavior and point data completeness extensions to contracts.md."
     },
     "references/d4-metric.md": {
       "source_sha256": "77d162b991129f6a3e00a250708aa6af16334c94da28e50e3a0a87fb7b3976ae",
@@ -65,12 +65,12 @@
       "changes": "Reuse original PluginTests class verbatim; omit unrelated reverse-engineering tests and use project pytest pythonpath."
     },
     "scripts/benchmark_gold.py": {
-      "source_sha256": "dc08393f8e317f0fd956722b251d3426d60fbb259b3344ef22dba6a7d2039f11",
-      "changes": "Copy original Gold producer and CLI. Replace A/replication project context with existing-B readiness, point plan materials to B contracts, remove external candidate run parameter, and recheck B after execution. Metric engine and testkit stay unchanged."
+      "source_sha256": "5738e6f8bf7b515467196294eaf21623317f32f2f7aebe68cef69cd875e1329d",
+      "changes": "Copy updated producer, UI-capable CLI, statistics and generation logic. Preserve existing-B readiness/context, locked B-only run, B material hints and post-run binding checks; require the public data contract for packaging. Runtime engine is unchanged."
     },
     "references/benchmark-gold.md": {
-      "source_sha256": "5b7923615eb2798fb8941b9112cece698f793fbdaebcdf894430303ca6489217",
-      "changes": "Copy original Gold production reference; adapt project context and direct commands to locked existing B, remove A/C execution phases, make freeze/export optional, finish after B replay."
+      "source_sha256": "f56016ee56bb2f3fef871c7a6f5ef4f39bba9d011c2f06d59f6d275f17103784",
+      "changes": "Reuse updated production reference, F-case selection principle, quotas, independent UI and quality rules. Adapt project gates/commands to locked existing B; freeze/export are optional and work finishes after B replay."
     }
   }
 }

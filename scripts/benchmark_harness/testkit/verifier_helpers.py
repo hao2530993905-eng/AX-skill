@@ -1,12 +1,14 @@
 """
 verifier_helpers.py — High-level keyboard/mouse, Quartz window, Vision OCR,
-and screenshot utilities for macOS blackbox Candidate C testing.
+polling assertion, and screenshot utilities for macOS blackbox Candidate C testing.
 """
 
+import math
 import os
 import subprocess
 import tempfile
 import time
+from typing import Optional
 
 from ..macos import desktop_session
 
@@ -507,3 +509,141 @@ def take_screenshot_of_panel(ax, save_path):
     if pid and pid > 0:
         return capture_window_screenshot(pid, save_path)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Generic polling / eventual assertion helpers
+# ---------------------------------------------------------------------------
+
+
+def _format_diagnostic_repr(value, *, max_len: int = 240) -> str:
+    try:
+        text = repr(value)
+    except Exception as exc:
+        text = f"<unrepresentable {type(value).__name__}: {exc!r}>"
+    if len(text) > max_len:
+        return text[: max_len - 3] + "..."
+    return text
+
+
+def _normalize_ignore_exceptions(ignore_exceptions) -> tuple:
+    if ignore_exceptions is None:
+        return ()
+    if isinstance(ignore_exceptions, type) and issubclass(ignore_exceptions, BaseException):
+        return (ignore_exceptions,)
+    try:
+        normalized = tuple(ignore_exceptions)
+    except TypeError as exc:
+        raise TypeError(
+            "ignore_exceptions must be an exception class or tuple of exception classes"
+        ) from exc
+    for item in normalized:
+        if not (isinstance(item, type) and issubclass(item, BaseException)):
+            raise TypeError(f"ignore_exceptions entries must be exception classes, got {item!r}")
+    return normalized
+
+
+def wait_until(
+    predicate,
+    *,
+    timeout: float = 8.0,
+    interval: float = 0.25,
+    max_attempts: Optional[int] = None,
+    desc: str = "condition",
+    ignore_exceptions: tuple = (),
+):
+    """Poll `predicate()` until it returns a truthy value or budget is exhausted.
+
+    Always invokes `predicate()` at least once. Stops when either `max_attempts`
+    is reached (if set) or `timeout` seconds have elapsed on `time.monotonic()`.
+    Exceptions matching `ignore_exceptions` are recorded and retried until the
+    budget expires; non-matching exceptions propagate immediately.
+
+    Raises `AssertionError` on exhaustion with `desc`, attempt count, elapsed
+    time, and either `last_value=...` or `last_error=...`.
+    """
+    if not callable(predicate):
+        raise TypeError(f"predicate must be callable, got {type(predicate).__name__}")
+
+    if isinstance(timeout, bool):
+        raise ValueError(f"timeout must be >= 0, got {timeout!r}")
+    try:
+        timeout_val = float(timeout)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"timeout must be >= 0, got {timeout!r}") from exc
+    if math.isnan(timeout_val) or timeout_val < 0:
+        raise ValueError(f"timeout must be >= 0, got {timeout!r}")
+
+    if isinstance(interval, bool):
+        raise ValueError(f"interval must be >= 0, got {interval!r}")
+    try:
+        interval_val = float(interval)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"interval must be >= 0, got {interval!r}") from exc
+    if math.isnan(interval_val) or interval_val < 0:
+        raise ValueError(f"interval must be >= 0, got {interval!r}")
+
+    if max_attempts is not None:
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+            raise ValueError(f"max_attempts must be None or an integer >= 1, got {max_attempts!r}")
+
+    ignored = _normalize_ignore_exceptions(ignore_exceptions)
+    label = str(desc) if desc else "condition"
+
+    start = time.monotonic()
+    deadline = start + timeout_val
+    attempts = 0
+    last_value = None
+    last_error: Optional[BaseException] = None
+    hit_max_attempts = False
+
+    while True:
+        attempts += 1
+        try:
+            value = predicate()
+        except ignored as exc:
+            last_error = exc
+        else:
+            if value:
+                return value
+            last_value = value
+            last_error = None
+
+        now = time.monotonic()
+        remaining = deadline - now
+        if max_attempts is not None and attempts >= max_attempts:
+            hit_max_attempts = remaining > 0
+            break
+        if remaining <= 0:
+            break
+        sleep_for = min(interval_val, remaining)
+        if sleep_for > 0:
+            time.sleep(sleep_for)
+
+    elapsed = max(0.0, now - start)
+    if last_error is not None:
+        detail = f"last_error={_format_diagnostic_repr(last_error)}"
+    else:
+        detail = f"last_value={_format_diagnostic_repr(last_value)}"
+
+    meta_parts = [
+        f"attempts={attempts}",
+        f"elapsed={elapsed:.2f}s",
+        f"timeout={timeout_val:.2f}s",
+    ]
+    if max_attempts is not None:
+        meta_parts.append(f"max_attempts={max_attempts}")
+    meta_parts.append(detail)
+    meta = ", ".join(meta_parts)
+
+    if hit_max_attempts:
+        message = f"wait_until reached max_attempts waiting for {label} ({meta})"
+    else:
+        message = f"wait_until timed out waiting for {label} ({meta})"
+
+    if last_error is not None:
+        raise AssertionError(message) from last_error
+    raise AssertionError(message)
+
+
+eventually = wait_until

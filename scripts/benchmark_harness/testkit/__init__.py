@@ -3,6 +3,7 @@
 from . import ax_helpers, verifier_helpers
 from .ax_helpers import dump_ax_snapshot
 from .gold_bridge import BLACKBOX_STATUSES, GoldContext, summarize_blackbox_results
+from .verifier_helpers import eventually, wait_until
 
 try:
     from . import plugin
@@ -17,9 +18,11 @@ __all__ = [
     "GoldContext",
     "ax_helpers",
     "dump_ax_snapshot",
+    "eventually",
     "mark_blocked",
     "mark_invalid",
     "plugin",
     "summarize_blackbox_results",
     "verifier_helpers",
+    "wait_until",
 ]

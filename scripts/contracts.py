@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from benchmark_harness.core import require
+from benchmark_harness.metric_gold import validate_data_interfaces
 
 
 def text(value):
@@ -114,7 +115,11 @@ def check_ax(document, project):
 
 
 def check_data(document):
-    require(document.get("schema_version") == 1 and text(document.get("contract_version")), "数据契约版本无效")
+    require(isinstance(document, dict) and text(document.get("interface_version")),
+            "数据契约须使用新版 interface_version/entrypoints/interfaces 格式；旧契约须迁移、重新验证并锁版")
+    validate_data_interfaces(document)
+    if document.get("not_applicable"):
+        return {"entities": [], "read_targets": [], "not_applicable": True}
     require(text(document.get("application")), "数据契约缺少 application")
     persistence = document.get("persistence")
     require(isinstance(persistence, dict), "persistence 须为对象")
@@ -136,26 +141,15 @@ def check_data(document):
             target = entities.get(ref.get("target_entity"), {})
             require(ref.get("target_field") in target.get("fields", {}) and text(ref.get("semantics")),
                     f"{entity} 关系目标或语义无效")
-    interfaces = document.get("interfaces")
-    require(isinstance(interfaces, list) and interfaces, "须列出公开调用入口 interfaces")
-    seen = set()
-    for item in interfaces:
-        require(text(item.get("name")) and item["name"] not in seen and text(item.get("entry")), "公开入口名称、调用方式缺失或重复")
-        seen.add(item["name"])
-        require(isinstance(item.get("parameters"), dict) and isinstance(item.get("returns"), dict), "入口须声明参数及返回值")
-    methods = document.get("methods")
-    require(isinstance(methods, list) and methods, "须声明 methods")
-    seen, reads = set(), []
-    for method in methods:
+    reads = []
+    for method in document["interfaces"]:
         mid = method.get("name")
-        require(text(mid) and mid not in seen, "method.name 缺失或重复")
-        seen.add(mid)
-        require(method.get("interface") in {i["name"] for i in interfaces}, f"{mid} 的 interface 不存在")
-        require(isinstance(method.get("parameters"), dict) and isinstance(method.get("returns"), dict), f"{mid} 缺少字段类型契约")
         require(isinstance(method.get("errors"), list), f"{mid} 须明确 errors（可为空）")
         require(method.get("read_source") in {"committed-storage", "live-state", "not-a-read"}, f"{mid} 须明确 read_source")
+        if method["category"] == "read":
+            require(method["read_source"] == "committed-storage", f"{mid} 正式数据读取须来自真实持久化存储")
         if method["read_source"] == "committed-storage":
             require(text(method.get("reload_semantics")), f"{mid} 须说明强制从存储读取的方法")
             reads.append(f"data:{mid}")
     require(reads, "至少须有一个可读取真实持久化内容的公开方法")
-    return {"entities": sorted(entities), "read_targets": sorted(reads)}
+    return {"entities": sorted(entities), "read_targets": sorted(reads), "not_applicable": False}

@@ -12,6 +12,7 @@ from ..core import HarnessError, relative_file
 from ..metric_gold import METRIC_NAMES, MetricGold
 from ..ui_scoring import (
     UI_METRIC_NAMES,
+    UI_SUITE_METRIC,
     _finite_float,
     _mean_finite,
     normalize_u2_config,
@@ -21,7 +22,8 @@ from ..ui_scoring import (
 )
 
 BLACKBOX_STATUSES = ("passed", "failed", "blocked", "invalid", "skipped")
-ALL_METRIC_NAMES = (*METRIC_NAMES, *UI_METRIC_NAMES)
+ALL_CATALOG_METRICS = (*METRIC_NAMES, UI_SUITE_METRIC)
+ALL_METRIC_NAMES = (*ALL_CATALOG_METRICS, *UI_METRIC_NAMES)
 
 
 class GoldContext:
@@ -177,6 +179,7 @@ class GoldContext:
             isinstance(candidate_cp, dict)
             and business_predicates is not None
             and "business_predicates" not in candidate_cp
+            and check.get("metric") != UI_SUITE_METRIC
         ):
             cp_payload = dict(candidate_cp)
             if isinstance(business_predicates, bool):

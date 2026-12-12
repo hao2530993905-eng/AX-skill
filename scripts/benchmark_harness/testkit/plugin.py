@@ -8,7 +8,7 @@ Provides:
   - Marker: `@pytest.mark.gold(...)`
   - Causal outcome helpers: `mark_blocked(...)` and `mark_invalid(...)`
   - Five-state JSON ledger (`passed` / `failed` / `blocked` / `invalid` / `skipped`)
-    with per-metric (`F1`/`F2`/`D1`/`D3`/`D4` and `S1`/`U1`/`U2`) aggregation.
+    with per-metric (`F1`/`F2`/`D1`/`D3`/`D4`/`UI` and `S1`/`U1`/`U2`) aggregation.
   - Gold-linked fixtures: `gold_dir`, `gold_context`, `launch_app`,
     `capture_ui_checkpoint`, `record_ui_result`, `dump_ax_snapshot`
   - Safe isolated runtime fixtures: `app_path`, `fresh_work_dir`, `app_process`,
@@ -689,31 +689,31 @@ def record_ui_result(request):
     return _record
 
 
-def _save_ax_artifact(source, destination: Path) -> tuple[dict | None, dict | None]:
+def _save_ax_artifact(source, destination: Path) -> dict | None:
     if source is None:
-        return None, None
+        return None
     destination.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(source, dict):
         write_json(destination, source)
-        return source, {"path": str(destination), "sha256": sha256(destination)}
+        return {"path": str(destination), "sha256": sha256(destination)}
     if isinstance(source, (str, os.PathLike)):
         src_path = Path(source).expanduser().resolve()
         if src_path != destination:
             shutil.copy2(src_path, destination)
-        doc = read_json(destination)
-        return doc if isinstance(doc, dict) else None, {"path": str(destination), "sha256": sha256(destination)}
+        return {"path": str(destination), "sha256": sha256(destination)}
     raise TypeError(f"Unsupported AX snapshot type: {type(source).__name__}")
 
 
 @pytest.fixture
 def capture_ui_checkpoint(request, tmp_path):
-    """Capture UI checkpoint evidence (AX, optional before_ax, screenshots) for B ref or C scoring.
+    """Capture UI checkpoint evidence (AX, optional before_ax, screenshots) for B ref or C run-end scoring.
 
     - During `benchmark_gold.py validate` (`GOLD_CAPTURE_UI_REF=1`): saves reference_b artifacts and
       records capture metadata so `validate()` extracts S1 v2 assertions and merges `ui_checks.json`.
-    - During Candidate C evaluation: saves candidate artifacts, scores inline against `GoldContext`
-      when a matching check exists, records `ui_capture` + `ui_result` properties, and returns
-      `{"mode", "check_id", "S1", "U1", "U2"}` without auto-failing business assertions.
+    - During Candidate C evaluation: quickly writes `ax.json`, optional `before_ax.json`, screenshots
+      (`window_0.png`, ...), and `capture.json`, and attaches `ui_capture` metadata without
+      instantiating `GoldContext`/`MetricGold` or running inline U2 scoring (authoritative S1/U1/U2
+      scoring runs once at run-end via `metric_runner.py` -> `summarize_v2_ui_metrics()`).
     """
 
     def _capture(
@@ -727,6 +727,7 @@ def capture_ui_checkpoint(request, tmp_path):
         capture_status: str = "ok",
         label: str = "",
         state_changed=None,
+        state_change_reason: str | None = None,
         business_predicates=None,
     ) -> dict:
         cid = identifier(check_id)
@@ -742,13 +743,20 @@ def capture_ui_checkpoint(request, tmp_path):
             try:
                 parsed_case = json.loads(raw_case)
                 if isinstance(parsed_case, dict):
-                    case_id = parsed_case.get("id")
+                    case_id = parsed_case.get("id") or parsed_case.get("case_id")
                     metric = parsed_case.get("metric")
             except ValueError:
                 pass
+        if case_id is None or metric is None:
+            gold_meta = _extract_gold_meta(request.node)
+            if isinstance(gold_meta, dict):
+                if case_id is None:
+                    case_id = gold_meta.get("case_id")
+                if metric is None:
+                    metric = gold_meta.get("metric")
 
-        ax_doc, ax_meta = _save_ax_artifact(ax_snapshot, cp_dir / "ax.json")
-        before_ax_doc, before_ax_meta = _save_ax_artifact(before_ax, cp_dir / "before_ax.json")
+        ax_meta = _save_ax_artifact(ax_snapshot, cp_dir / "ax.json")
+        before_ax_meta = _save_ax_artifact(before_ax, cp_dir / "before_ax.json")
 
         if screenshots is None:
             raw_shots = []
@@ -771,10 +779,17 @@ def capture_ui_checkpoint(request, tmp_path):
                 "format": suffix.lstrip(".") or "png",
             })
 
+        norm_change_reason = None
+        if state_change_reason is not None:
+            if not isinstance(state_change_reason, str) or not state_change_reason.strip():
+                raise ValueError("state_change_reason must be a non-empty string")
+            norm_change_reason = state_change_reason.strip()
+
         has_u1_fields = (
             response_ms is not None
             or before_ax is not None
             or state_changed is not None
+            or norm_change_reason is not None
         )
         effective_window_ms = window_ms
         if effective_window_ms is None and has_u1_fields:
@@ -800,81 +815,20 @@ def capture_ui_checkpoint(request, tmp_path):
             "before_ax": before_ax_meta,
             "images": images_meta,
         }
+        if norm_change_reason is not None:
+            capture_meta["state_change_reason"] = norm_change_reason
         if norm_predicates is not None:
             capture_meta["business_predicates"] = norm_predicates
         write_json(cp_dir / "capture.json", capture_meta)
         request.node.user_properties.append(("ui_capture", capture_meta))
 
-        if os.environ.get("GOLD_CAPTURE_UI_REF") == "1":
-            return {
-                "mode": "reference_capture",
-                "check_id": cid,
-                "S1": None,
-                "U1": None,
-                "U2": None,
-            }
-
-        s1_res = None
-        u1_res = None
-        u2_res = None
-        gold_dir_env = os.environ.get("GOLD_DIR", "").strip()
-        if gold_dir_env and os.path.isdir(gold_dir_env):
-            try:
-                formal = os.environ.get("GOLD_INSPECT_DRAFT") != "1"
-                allow_validated = os.environ.get("GOLD_ALLOW_VALIDATED") == "1"
-                candidate_app_env = os.environ.get("APP_PATH", "").strip() or None
-                ctx = GoldContext(
-                    gold_dir_env,
-                    formal=formal,
-                    allow_validated=allow_validated,
-                    candidate_app_path=candidate_app_env,
-                )
-                # Align lookup with run-level scoring: match exact check_id or an explicit
-                # unambiguous case_id passed as check_id; never remap an unknown check_id.
-                check_lookup_id = cid
-                ctx.get_ui_check(check_lookup_id)
-                s1_res = ctx.score_s1(
-                    check_lookup_id,
-                    ax_doc,
-                    capture_status=capture_status,
-                    candidate_app_path=candidate_app_env,
-                )
-                cand_u1 = {
-                    "capture_status": capture_status,
-                    "duration_ms": response_ms,
-                    "window_ms": effective_window_ms,
-                    "state_changed": state_changed,
-                    "final_ax": ax_doc,
-                    "before_ax": before_ax_doc,
-                    "images": images_meta,
-                }
-                if norm_predicates is not None:
-                    cand_u1["business_predicates"] = norm_predicates
-                u1_res = ctx.score_u1(
-                    check_lookup_id,
-                    cand_u1,
-                    candidate_before_ax=before_ax_doc,
-                    candidate_final_ax=ax_doc,
-                )
-                u2_res = ctx.score_u2(
-                    check_lookup_id,
-                    [item["path"] for item in images_meta],
-                    capture_status=capture_status,
-                )
-                for ui_name, ui_payload in (("S1", s1_res), ("U1", u1_res), ("U2", u2_res)):
-                    if isinstance(ui_payload, dict):
-                        request.node.user_properties.append(
-                            ("ui_result", {"metric": ui_name, "result": ui_payload})
-                        )
-            except (HarnessError, ValueError, OSError):
-                pass
-
+        mode = "reference_capture" if os.environ.get("GOLD_CAPTURE_UI_REF") == "1" else "candidate_capture"
         return {
-            "mode": "evaluate",
+            "mode": mode,
             "check_id": cid,
-            "S1": s1_res,
-            "U1": u1_res,
-            "U2": u2_res,
+            "S1": None,
+            "U1": None,
+            "U2": None,
         }
 
     return _capture

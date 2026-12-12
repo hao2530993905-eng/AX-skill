@@ -65,7 +65,7 @@ if [[ ! -x "$D4_PYTHON" ]]; then
 fi
 
 PACKAGES=(
-    numpy pillow lxml python-docx openpyxl python-pptx pypdf
+    numpy pillow lxml beautifulsoup4 python-docx openpyxl python-pptx pypdf
     psd-tools mido music21 musicdiff ezdxf rhino3dm cadquery-ocp
     ifcopenshell ifcdiff usd-core OpenImageIO h5py scipy pyreadstat
     opentimelineio OpenTimelineIO-Plugins

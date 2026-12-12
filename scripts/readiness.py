@@ -93,6 +93,9 @@ def check(project):
     included = inventory(read_json(root / "testability/inventory.json"))
     ax = check_ax(read_json(root / "contracts/ax-contract.json"), root)
     data = check_data(read_json(root / "data-interfaces.json"))
+    if data["not_applicable"]:
+        require(not any(c["persistent"] or {"D1", "D3"} & set(c["metrics"]) for c in included.values()),
+                "存在持久化能力或 D1/D3 时不能豁免数据接口")
     report = read_json(local_file(root, "testability/verification.json"))
     require(report.get("schema_version") == 1, "verification schema_version 无效")
     require(same_json(report.get("fingerprints"), fp), "验证记录与当前 B/源码/契约不一致，请重新执行真实验证")

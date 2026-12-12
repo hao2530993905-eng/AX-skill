@@ -44,13 +44,16 @@
 
 ## 公开数据接口
 
-以下只展示一个 CLI 读取入口。`parameters`、`returns` 用对象声明字段、类型、必填、缺省值和顺序等；复杂类型写完整 JSON Schema 或链接项目内的公开 schema。实际入口应从运行时 app_path 所指应用的 Info.plist 发现可执行文件，APP_EXECUTABLE 是文档占位符。
+采用原 Skill 新版 `schema_version: 1` 公共格式：`interface_version`、`entrypoints`、`response_envelope`、`settings_keys`、`format_enums` 与逐方法 `interfaces`。直接复用原校验器；本 Skill 另外保留 `application`、`persistence`、`entities`，以及方法的 `errors`、`read_source`、`reload_semantics`，用于真实保存读取和关系验收。同一份文件随 Gold 封装，修改后须重新真实验证、锁版并重绑 Gold。
+
+以下只展示一个 CLI 读取入口，不规定所有软件都采用该命令协议。参数和返回类型须精确声明，复杂类型补充公开 schema。应用入口从运行时 app_path 的 Info.plist 发现，APP_EXECUTABLE 是文档占位符。
 
 ```json
 {
   "schema_version": 1,
-  "contract_version": "1.0",
+  "interface_version": "1.0",
   "application": "ExampleB",
+  "persistence_mode": "persistent_storage",
   "persistence": {
     "kind": "document-file",
     "location_resolution": "由 --document 绝对路径指定",
@@ -64,17 +67,19 @@
       "references": []
     }
   },
-  "interfaces": [{
-    "name": "document-cli",
-    "entry": "APP_EXECUTABLE --document PATH --read-json",
-    "parameters": {"--document": {"type": "string", "required": true}},
-    "returns": {"type": "object", "stdout": "JSON", "success_exit": 0}
+  "entrypoints": [{
+    "id": "document-cli", "kind": "cli",
+    "invocation": "APP_EXECUTABLE --document PATH --read-json"
   }],
-  "methods": [{
-    "name": "document.read",
-    "interface": "document-cli",
-    "parameters": {"path": {"type": "string", "required": true}},
-    "returns": {"paragraphs": {"type": "array", "items": "Paragraph", "order": "order 升序"}},
+  "response_envelope": {"format": "json", "fields": {"paragraphs": "array"}},
+  "settings_keys": {},
+  "format_enums": {},
+  "interfaces": [{
+    "name": "document.read", "category": "read", "entrypoint": "document-cli",
+    "invocation": "APP_EXECUTABLE --document PATH --read-json",
+    "storage_backed": true,
+    "parameters": [{"name": "path", "type": "path", "required": true}],
+    "returns": {"type": "object", "fields": {"paragraphs": "array"}},
     "errors": [{"code": "invalid_document", "exit": 1}],
     "read_source": "committed-storage",
     "reload_semantics": "独立调用直接解析已保存文档，不启动 UI、不触发自动保存"
@@ -82,7 +87,9 @@
 }
 ```
 
-有关系时，实体 `references` 声明 `field`、`target_entity`、`target_field` 和 `semantics`。不能给文档中不存在的关系补一份假模型。
+有关系时，实体 `references` 声明 `field`、`target_entity`、`target_field` 和 `semantics`。不能给文档中不存在的关系补一份假模型。列全已公开的数据读/写/设置/导入/导出方法，不为 schema 虚构方法；设置键、默认值和格式枚举按实际实现填写。额外界面实时状态/控制入口在公开调用说明中完整列明，标记 `live-state`，不能冒充持久化 `read` 方法。
+
+旧的 `contract_version` + 入口 `interfaces` + `methods` 格式须显式迁移为新版并重新验证；不要只改版本号或复用旧回执。历史 Gold 的加载兼容由原引擎保留。纯无持久化业务数据的软件可按原格式声明 `not_applicable: true`、具体 `not_applicable_reason`、空 `interfaces`；不能同时声明持久化能力或纳入 D1/D3。
 
 ## 能力清单
 

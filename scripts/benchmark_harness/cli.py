@@ -9,8 +9,8 @@ from pathlib import Path
 
 from . import __version__, macos
 from .core import HarnessError, Run, read_json, require, verify_run
-from .metric_gold import METRIC_NAMES, MetricGold
-from .metric_runner import _select_cases, execute_run
+from .metric_gold import ALL_CATALOG_METRICS, MetricGold
+from .metric_runner import _select_cases, execute_run, overall_execution_status
 from .report import report
 from .testkit.gold_bridge import GoldContext
 
@@ -60,13 +60,13 @@ def parser():
         epilog=(
             "输出格式：\n"
             "  向 stdout 输出 JSON 运行汇总（含 run, candidate_source, candidate_relation, "
-            "results, metrics, business, ui_metrics, report）。"
+            "results, metrics, business, ui_suite?, overall_status?, ui_metrics, report）。"
         ),
     )
     test.add_argument("--project", type=Path, help="复刻项目目录；默认定位 <project>/benchmark_gold 及 replica/work/harness/ 下输出/缓存目录")
     test.add_argument("--gold", required=False, default=None, type=Path, help="Gold 包目录路径（--project 下默认为 <project>/benchmark_gold）")
     test.add_argument("--candidate", type=Path, default=None, help="候选 .app 路径；省略时按 replica/app.json[replica.app_path] -> manifest.reference_b.path 回退")
-    test.add_argument("--metric", action="append", choices=METRIC_NAMES, help="只运行所选指标（可重复）")
+    test.add_argument("--metric", action="append", choices=ALL_CATALOG_METRICS, help="只运行所选指标（F1/F2/D1/D3/D4/UI，可重复）")
     test.add_argument("--case", action="append", help="只运行所选独立用例 ID（可重复）")
     test.add_argument("--output", type=Path, default=None, help="新运行的父目录（--project 下默认为 <project>/replica/work/harness/runs，否则为 .harness/runs）")
     test.add_argument("--cache", type=Path, default=None, help="原生辅助程序缓存目录（通过 HARNESS_CACHE_DIR 传给测试）")
@@ -107,14 +107,14 @@ def parser():
         epilog=(
             "输出格式：\n"
             "  向 stdout 输出 JSON 评测汇总（含 run, candidate_source, candidate_relation, "
-            "results, metrics, business, ui_metrics, report, results_file）。"
+            "results, metrics, business, ui_suite?, overall_status?, ui_metrics, report, results_file）。"
         ),
     )
     bb_run.add_argument("--project", type=Path, help="复刻项目目录；默认使用 <project>/benchmark_gold 并输出到 <project>/replica/work/harness/blackbox-runs")
     bb_run.add_argument("--gold", required=False, default=None, type=Path, help="Gold 包目录路径（--project 下默认为 <project>/benchmark_gold）")
     bb_run.add_argument("--candidate", required=False, default=None, type=Path, help="候选 .app 路径；省略时回退到 reference_b")
     bb_run.add_argument("--tests", type=Path, default=None, help="可选候选操作脚本根目录（含 F1/tests 等）")
-    bb_run.add_argument("--metric", action="append", choices=METRIC_NAMES, help="独立选择指标（可重复）")
+    bb_run.add_argument("--metric", action="append", choices=ALL_CATALOG_METRICS, help="独立选择指标（F1/F2/D1/D3/D4/UI，可重复）")
     bb_run.add_argument("--case", action="append", help="独立选择用例 ID（可重复）")
     bb_run.add_argument("--output", type=Path, default=None, help="运行父目录（--project 下默认为 <project>/replica/work/harness/blackbox-runs，否则为 .harness/blackbox-runs）")
     bb_run.add_argument("--cache", type=Path, default=None, help="原生辅助程序缓存目录（通过 HARNESS_CACHE_DIR 传给测试）")
@@ -125,11 +125,18 @@ def parser():
 
     for name, help_text, epilog in (
         ("verify", "检查运行证据、哈希链、业务汇总及 UI 评分完整性", "输出格式：\n  向 stdout 输出 JSON 完整性校验结果（run_id, events, cases, integrity, errors）。"),
-        ("report", "生成本地 HTML 时间线、业务卡片与 B/C UI 证据对照", "输出格式：\n  向 stdout 输出 JSON 报告摘要（含 html 路径、完整性结果、business 与 ui_metrics）。"),
+        ("report", "生成本地 HTML 时间线、业务卡片与 B/C UI 证据对照（默认内嵌截图为独立自包含 HTML）", "输出格式：\n  向 stdout 输出 JSON 报告摘要（含 html 路径、完整性结果、business 与 ui_metrics）。"),
         ("status", "查看运行状态", "输出格式：\n  向 stdout 输出 JSON 运行清单（run.json 内容）。"),
     ):
         item = sub.add_parser(name, help=help_text, formatter_class=fmt, epilog=epilog)
         item.add_argument("run", type=Path, help="已有运行目录路径")
+        if name == "report":
+            item.add_argument(
+                "--external-assets",
+                action="store_true",
+                default=False,
+                help="保留截图的相对文件链接而不内嵌 base64 data URI（默认生成独立自包含 HTML）",
+            )
 
     return root
 
@@ -249,6 +256,50 @@ def _clean_pytest_args(raw_args):
     return extra
 
 
+def _enrich_doctor_result(raw_result: dict) -> tuple[dict, list[str]]:
+    """Attach prominent degraded-U2 warnings when visual dependencies (lpips/torch) are missing."""
+    payload = dict(raw_result) if isinstance(raw_result, dict) else {}
+    raw_visual = payload.get("visual")
+    visual = dict(raw_visual) if isinstance(raw_visual, dict) else {}
+    existing_warnings = list(payload.get("warnings") or []) if isinstance(payload.get("warnings"), list) else []
+    stderr_lines: list[str] = []
+
+    missing_visual = [str(m) for m in (visual.get("missing") or []) if isinstance(m, str)]
+    lpips_missing = (
+        visual.get("lpips") is False
+        or "lpips" in missing_visual
+        or "torch" in missing_visual
+    )
+    if lpips_missing:
+        install_hint = visual.get("install_hint") or "uv sync --extra visual  # or: pip install '.[visual]'"
+        missing_pkgs = [p for p in ("torch", "torchvision", "lpips") if p in missing_visual] or ["lpips", "torch"]
+        warning_msg = (
+            f"WARNING: visual dependency missing ({', '.join(missing_pkgs)}); "
+            "U2 visual scoring will run in degraded mode (degraded_reason=lpips_missing, "
+            "SSIM/PSNR fallback without LPIPS). "
+            f"Install [visual] extras via: {install_hint}"
+        )
+        visual["degraded_u2"] = True
+        visual["degraded_reason"] = "lpips_missing"
+        visual["warning"] = warning_msg
+        existing_warnings.append({
+            "code": "lpips_missing",
+            "severity": "warning",
+            "missing": missing_pkgs,
+            "impact": "U2 visual scoring will run in degraded mode (degraded_reason=lpips_missing)",
+            "install_hint": install_hint,
+            "message": warning_msg,
+        })
+        stderr_lines.append(warning_msg)
+    elif visual:
+        visual["degraded_u2"] = False
+
+    if raw_visual is not None:
+        payload["visual"] = visual
+    payload["warnings"] = existing_warnings
+    return payload, stderr_lines
+
+
 def _run_execution(args, *, mode: str):
     project_dir = _resolve_project_dir(args.project)
     gold_path = _resolve_gold_path(args.gold, project_dir)
@@ -291,12 +342,19 @@ def _run_execution(args, *, mode: str):
         "gold": harness_run["gold"],
         "selected_metrics": harness_run["selected_metrics"],
         "selected_cases": harness_run["selected_cases"],
+        "pytest_args": harness_run.get("pytest_args", []),
         "results": harness_run["results"],
         "metrics": harness_run["metrics"],
         "business": harness_run["business"],
         "ui_metrics": _concise_ui_metrics(harness_run.get("ui_metrics")),
         "report": _concise_report(report_info),
     }
+    if harness_run.get("ui_suite") is not None:
+        payload["ui_suite"] = harness_run["ui_suite"]
+    if harness_run.get("overall_status") is not None:
+        payload["overall_status"] = harness_run["overall_status"]
+    if harness_run.get("warnings"):
+        payload["warnings"] = harness_run["warnings"]
     if mode == "blackbox":
         payload["results_file"] = (
             str(Path(results_file).expanduser().resolve())
@@ -304,15 +362,21 @@ def _run_execution(args, *, mode: str):
             else str(run.path / "harness_run.json")
         )
     emit(payload)
-    ok = harness_run["business"]["status"] == "passed"
-    return 0 if ok else 1
+    overall = harness_run.get("overall_status") or overall_execution_status(
+        harness_run.get("business"),
+        harness_run.get("ui_suite"),
+    )
+    return 0 if overall == "passed" else 1
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
         if args.command == "doctor":
-            emit(macos.doctor(args.cache))
+            doctor_payload, doctor_warnings = _enrich_doctor_result(macos.doctor(args.cache))
+            for warn_line in doctor_warnings:
+                print(warn_line, file=sys.stderr, flush=True)
+            emit(doctor_payload)
         elif args.command == "gold-check":
             require(
                 not (args.gold is not None and args.gold_flag is not None),
@@ -339,7 +403,7 @@ def main(argv=None):
                 emit(result)
                 return 0 if result["integrity"] == "ok" else 1
             elif args.command == "report":
-                emit(_concise_report(report(run)))
+                emit(_concise_report(report(run, external_assets=args.external_assets)))
         return 0
     except (HarnessError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(json.dumps({"error": str(error), "type": type(error).__name__}, ensure_ascii=False), file=sys.stderr)

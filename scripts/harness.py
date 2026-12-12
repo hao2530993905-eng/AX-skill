@@ -12,7 +12,7 @@ os.environ["PYTHONPATH"] = os.pathsep.join([scripts_dir, *filter(None, os.enviro
 
 from benchmark_harness.cli import main as upstream_main  # noqa: E402
 from benchmark_harness.core import lock  # noqa: E402
-from benchmark_harness.metric_gold import METRIC_NAMES, MetricGold  # noqa: E402
+from benchmark_harness.metric_gold import ALL_CATALOG_METRICS, MetricGold  # noqa: E402
 from benchmark_gold import assert_gold_binding, context  # noqa: E402
 import readiness  # noqa: E402
 
@@ -25,7 +25,7 @@ def main():
     sub.add_parser("gold-check", help="校验当前 B 的测试包").add_argument("project", type=Path)
     replay = sub.add_parser("replay", help="在项目锁定的 B 上回放测试")
     replay.add_argument("project", type=Path)
-    replay.add_argument("--metric", action="append", choices=METRIC_NAMES)
+    replay.add_argument("--metric", action="append", choices=ALL_CATALOG_METRICS)
     replay.add_argument("--case", action="append")
     replay.add_argument("--output", type=Path)
     replay.add_argument("--cache", type=Path)

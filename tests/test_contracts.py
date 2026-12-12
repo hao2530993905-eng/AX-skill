@@ -58,7 +58,7 @@ def test_ax_contract_rejects_ambiguous_selector(project):
 
 def test_live_cache_is_insufficient_for_data_contract(project):
     doc = read_json(project / "data-interfaces.json")
-    doc["methods"][0]["read_source"] = "live-state"
+    doc["interfaces"][0]["read_source"] = "live-state"
     with pytest.raises(HarnessError, match="持久化"):
         check_data(doc)
 
