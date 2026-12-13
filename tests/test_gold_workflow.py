@@ -232,6 +232,7 @@ def test_generate_cannot_silently_rebind_changed_contract(project):
     (project / "public-contract.md").write_text("new published contract")
     from conftest import refresh_fingerprints
     refresh_fingerprints(project)
+    cli("readiness.py", "run-data-checks", project)
     cli("readiness.py", "lock", project)
     failed = cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1", success=False)
     assert "reset-reference" in failed.stderr

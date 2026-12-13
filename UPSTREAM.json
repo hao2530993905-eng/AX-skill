@@ -31,6 +31,18 @@
   },
   "adaptation": "Directly reuse updated upstream Gold production, independent UI suite, AST/GUI coverage gates, public data-interface schema, testkit, native AX, scoring and reporting. Retain existing-B readiness and B-only execution; product preservation and data completeness are independently accepted.",
   "adapted_files": {
+    "scripts/data_validation.py": {
+      "source_sha256": "dc55c8fd787a3048ba3455e8f3eaf44fe82552e3ccbdfc4f8b3701ff4bf42110",
+      "changes": "Reuse strict JSON, selection, equal comparisons and entity model validation. Execute registered B public reads and bind results to B verification evidence."
+    },
+    "references/data.md": {
+      "source_files": ["SKILL.md", "references/data-validation.md"],
+      "source_sha256": {
+        "SKILL.md": "c19fbbde2baab50e6fd5f1405cefc64629b4ebc2560a2fb63ac8dc0a3ba9e387",
+        "references/data-validation.md": "ef50f6863f426277fbd8bd23dee622a078c2cba7222cdda5ab773896ce621b70"
+      },
+      "changes": "Reuse public data access and delivery requirements with B-only data checks."
+    },
     "scripts/visual_diff.py": {
       "source_sha256": "c89a026cb20149916b1e990195173e44a6764bc661a01e4003d707bf223fb8b5",
       "changes": "Retain original image measurement/comparison helpers; replace A/B alignment and project-gate CLI with B screenshot diagnostics."
@@ -41,7 +53,7 @@
     },
     "references/benchmark-gold-spec.md": {
       "source_sha256": "287d9324a66f8ba14bcc111ad1b8d4d98f82927f79a0e5f242d49a9d652bfc07",
-      "changes": "Reuse updated schema, independent UI and public interface formats, quality gates and testkit. Adapt project binding and execution to B only; preserve B actual behavior and point data completeness extensions to contracts.md."
+      "changes": "Reuse updated schema, independent UI and public interface formats, quality gates and testkit. Adapt project binding and execution to B only; reference the business entity model in B verification evidence."
     },
     "references/d4-metric.md": {
       "source_sha256": "77d162b991129f6a3e00a250708aa6af16334c94da28e50e3a0a87fb7b3976ae",

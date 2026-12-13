@@ -15,7 +15,9 @@ description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，�
 
 AX 应为测试程序提供完整的界面操作信息：业务模块和交互控件具有明确、可区分的用途名称，提供适用的角色、层级、位置、内容、状态、支持的动作及属性可写能力。测试程序能够据此识别目标、判断是否支持 AXPress 等操作，并结合 AX、CUA、鼠标或键盘完成操作。
 
-数据接口应主要参考原软件的接口设计、数据表达及调用方式进行完善，覆盖 B 实际持久化的全部业务实体、字段、关系和资源引用。实际读取结果应与已保存数据一致，公开接口目录和调用说明应与实现一致。
+- **可编程数据访问接口（`B` 的公开交付契约）** 只要应用存在持久化业务数据，无论原版 `A` 是否暴露此类接口，修缮后的 `B` 都必须提供公开的可编程数据访问接口，从持久化存储（数据库或磁盘文件等，排除内存/应用层缓存）读取已有记录、字段值和对象关系，并同步覆盖所有公开的写操作、设置（`settings`）、导出（`export`）与导入（`import`）CLI/API 入口，在项目根目录 `README.md` 写明调用方式。原版已有可调用接口时，复刻其接口与数据访问语义。否则在 `B` 中自行实现。详细读取边界见 [D1、D3、D4 独立口径](references/benchmark-gold-spec.md#d1d3d4-独立口径)。
+
+- **数据接口清单（`data-interfaces.json` 硬门禁）** 修缮 `B` 时，须在项目根目录维护符合 `schema_version: 1` 规范的 `data-interfaces.json`，完整声明 `interface_version`、公开 CLI/API 入口（`entrypoints`）、统一响应结构（`response_envelope`）、精确设置键（`settings_keys`）、导入/导出格式枚举（`format_enums`）以及全部读/写/设置/导出/导入接口（`interfaces`，含精确参数名、类型、默认值/枚举与返回字段）。纯无状态无持久化应用可显式声明 `not_applicable: true` 及具体原因。`readiness.py` 与 `benchmark_gold.py` 强制校验该文件，冻结/导出 Benchmark Gold 时自动锚定复制到 `benchmark_gold/data-interfaces.json`。完整契约格式见 [公开数据接口契约（`data-interfaces.json`）](references/benchmark-gold-spec.md#公开数据接口契约data-interfacesjson)。
 
 完成修缮验收后，再按用户约定的数量和指标生成正式测试。
 
@@ -23,10 +25,10 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 
 ## 核心边界
 
-- **原软件参考与测试依据**：允许探索原软件，使用 BFS 或 DFS 搜索其 AX 信息，作为 B 的界面语义与操作信息对齐参考。数据接口的完善主要参考原软件的接口、数据表达与读取方式。正式测试预期和 Gold 仍以修缮验收后的 B 为准。
+- **原软件参考与测试依据**：允许探索原软件，使用 BFS 或 DFS 搜索其 AX 信息，作为 B 的界面语义与操作信息对齐参考。正式测试预期和 Gold 仍以修缮验收后的 B 为准。
 - **从证据确定缺口**：`AXUnknown` 是角色不明确；仍可有名称、值或动作。无名、无动作、不可读和功能缺失分别核查。单页 AX 报告只证明采集范围内的情况。接口先调查、调用并核实读取路径，不能预设不存在。
 - **完善真实能力**：补充用户可用的语义与接口，保持业务行为及视觉设计；涉及保存逻辑、业务规则或文件格式的实际变化，单列问题、记录变更并回归后再纳入基准。不能为测试虚构返回值、附加测试专用状态或绕过业务逻辑。
-- **两类观测各有职责**：AX 暴露可操作的界面、当前内容和交互状态；数据接口读取真实业务实体及关系。D1/D3 的正式数据断言读取已提交的磁盘数据；未保存内容与内存状态须显式区分。数据库、文件、文档包均可。
+- **两类观测各有职责**：AX 暴露可操作的界面、当前内容和交互状态；D1/D3 通过 B 的公开接口读取已提交的业务记录、字段值和对象关系。D4 核对实际传输内容。
 - **公开且可复用**：README、AX 契约、`data-interfaces.json` 随软件和测试交付。正式测试只依赖公开契约、正常界面与外部产物；通过运行时 `app_path` 发现应用入口，不导入 B 私有源码、读取私有 SQL 或固定开发机路径。
 - **真实执行**：AX 动作、键盘和鼠标按需要选择，不强制把 AXPress 转成坐标点击。界面功能测试执行正常 UI 路径；接口可准备前置数据和验证结果。缺少可验证结果的脚本不能被标为通过。
 
@@ -59,8 +61,8 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 | 阶段 | 工作与完成条件 | 按需阅读 |
 | --- | --- | --- |
 | 调查 | 记录 B 原始版本与发行规格基线，按原构建配置隔离运行；盘点功能、流程、AX 状态、保存格式和已有接口；区分已验证、未核实、缺陷与不适用项 | [调查与范围](references/discovery.md)、[环境](references/environment.md) |
-| 契约与改造 | 按真实功能补名称、角色、分区、内容、状态和动作；完善公开数据接口；维护契约与能力清单 | [AX](references/ax.md)、[数据接口](references/data.md)、[文件格式](references/contracts.md) |
-| 验证与锁版 | 验收 AX、接口覆盖及产品规格保持，实际验证操作、UI 保存与磁盘读取一致、关闭重开、交互反馈和回归；证据绑定当前构建、源码、契约；`readiness.py lock` 通过 | [验证与门槛](references/verification.md) |
+| 契约与改造 | 按真实功能补名称、角色、分区、内容、状态和动作；在 B 中实现可编程数据访问接口，维护 README、`data-interfaces.json` 与能力清单 | [AX](references/ax.md)、[数据接口](references/data.md)、[文件格式](references/contracts.md) |
+| 验证与锁版 | 验收 AX、接口覆盖及产品规格保持，实际验证操作、UI 保存与磁盘读取一致、关闭重开、交互反馈和回归；证据绑定当前构建、源码、契约；执行 `readiness.py run-data-checks`，通过 `check` 与 `lock` | [验证与门槛](references/verification.md) |
 | 测试生成与 B 回放 | 按约定数量和指标设计独立用例；在锁定 B 上真实执行、断言并采集 AX/PNG/反馈；软件修缮与测试回放两项验收通过后交付 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/benchmark-gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
 
 ## 工具入口
@@ -72,6 +74,7 @@ python3 "$SKILL_DIR/scripts/readiness.py" init "$PROJECT_DIR" \
   --source "$SOURCE_DIR" --source-path src --source-path package.json --reference "$APP_B"
 python3 "$SKILL_DIR/scripts/ax_audit.py" "$PROJECT_DIR/evidence/home.ax.json"
 python3 "$SKILL_DIR/scripts/readiness.py" inspect "$PROJECT_DIR"
+python3 "$SKILL_DIR/scripts/readiness.py" run-data-checks "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" check "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" lock "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/benchmark_gold.py" plan "$PROJECT_DIR"
@@ -87,7 +90,7 @@ python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR"
 
 1. AX：已盘点软件的实际功能入口和主要界面状态；业务模块及交互对象的含义明确，定位信息、状态和操作能力与真实界面一致。通过实际操作验证目标可定位、操作可完成、结果可观察。虚拟化内容可经导航到达并重新获取信息。
 
-2. 数据接口：已完成实际持久化数据范围的盘点和覆盖验证；读取结果与保存内容一致，已确认的读取缺陷已修复，全部公开接口均有准确的目录和调用说明。修缮验收独立于正式测试的选例和数量。
+2. 数据接口验收时，通过 B 的公开接口实查已保存样本，核对业务记录、字段值和对象关系。逐项核对 `README.md`、`data-interfaces.json` 与公开读、写、设置、导出和导入入口的实际调用结果。
 
 3. 测试：按约定数量生成独立测试和 Gold，在修缮后的软件上真实回放通过。
 
@@ -97,4 +100,4 @@ python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR"
 
 完整目标是 F1/F2/D1/D3/D4 与 S1/U1/U2。沿用原 Skill 最新默认最低数量：**F1 ≥250，F2 ≥80，D1 ≥150，D3 ≥150，D4 ≥40；独立 UI 套件 ≥10，默认合计至少 680 条独立用例**。UI 套件共同承载 S1/U1/U2，业务用例禁止调用 `capture_ui_checkpoint`；仅 `validate --metric UI` 自动采集 UI Gold。完整交付须满足当前 minimums 并在 B 上真实通过；数量不足时保留为部分结果。
 
-数量按实际能力设计，禁止凑数、重复或虚构功能。沿用新版 minimums 调整理由、安全下限和业务/UI 独立冻结锁；界面断言使用 `ax.wait_for` 或 `wait_until`，F2 在真实 GUI 实例中连续操作，D1 包含真实 GUI 写入、退出重开和读盘核验；全部按 B 的实际能力设计。公开数据接口采用新版契约并随 Gold 绑定交付。详细数量、GUI 覆盖和数据用例要求见 [指标与测试程序](references/metrics-and-test-programs.md)、[Gold 流程](references/benchmark-gold.md) 和 [用例格式](references/benchmark-gold-spec.md)。某指标确实不适用时如实交付部分结果，不能填入空断言或无意义用例宣称八项完成。
+数量按实际能力设计，禁止凑数、重复或虚构功能。沿用新版 minimums 调整理由、安全下限和业务/UI 独立冻结锁；界面断言使用 `ax.wait_for` 或 `wait_until`，F2 在真实 GUI 实例中连续操作，D1 包含真实 GUI 写入、退出重开和读盘核验；全部按 B 的实际能力设计。`data-interfaces.json` 随 Gold 绑定交付。详细数量、GUI 覆盖和数据用例要求见 [指标与测试程序](references/metrics-and-test-programs.md)、[Gold 流程](references/benchmark-gold.md) 和 [用例格式](references/benchmark-gold-spec.md)。某指标确实不适用时如实交付部分结果，不能填入空断言或无意义用例宣称八项完成。

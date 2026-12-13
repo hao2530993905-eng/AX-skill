@@ -10,7 +10,7 @@
 
 按原始 B 行为记录，验证已有功能、主要流程、取消/错误处理、保存和重开；新 AX 内容、名称与状态随操作真实更新。接口与 UI 必须操作同一隔离文档或数据目录。
 
-数据接口修缮验收须同时核对读取正确性与完整性、实际数据范围的覆盖验证，以及接口目录和实现的一致性。已确认缺陷未修复或覆盖尚未验证完整时，不能宣布数据接口修缮完成。正式测试回放通过不能替代这项验收。
+按 [机器数据验证](data.md#机器数据验证) 独立验收 B 的公开数据接口。实查持久化存储中的记录、字段值和对象关系，逐项核对全部公开方法与 `README.md`、`data-interfaces.json`，修复已确认的缺陷并复验。
 
 至少验证：
 
@@ -29,6 +29,7 @@
 python3 "$SKILL_DIR/scripts/readiness.py" init "$PROJECT_DIR" \
   --source "$SOURCE_DIR" --source-path Sources --source-path Package.swift --reference "$APP_B"
 python3 "$SKILL_DIR/scripts/readiness.py" inspect "$PROJECT_DIR"
+python3 "$SKILL_DIR/scripts/readiness.py" run-data-checks "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" check "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" lock "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" status "$PROJECT_DIR"
@@ -36,7 +37,7 @@ python3 "$SKILL_DIR/scripts/readiness.py" status "$PROJECT_DIR"
 
 源码输入按真实项目调整，包含业务源码、资源、依赖锁文件和构建配置。默认跳过 `.git/node_modules/.venv/__pycache__/.build/build/dist/.ax-skill/benchmark_gold`，不应把唯一业务源码放在被忽略构建目录。构建所用本地依赖也须登记可追溯版本。源码符号链接须位于登记源码根目录内。
 
-`inspect` 给出当前构建、源码和四份契约/范围文件摘要。验证记录绑定这份身份，证据文件另外记录摘要。`check` 校验声明与 AX 快照、动作/状态、关系目标、证据摘要及能力覆盖；`lock` 保存当前通过结果。工具不会执行验证记录中的命令，也无法证明一份伪造日志来自真实应用，执行模型负责真实运行和审阅内容。
+`inspect` 给出当前构建、源码和四份契约及范围文件摘要。按 [验证记录](contracts.md#验证记录) 准备样本、检查项和证据。审阅查询命令与适配器，在隔离数据上执行 `run-data-checks`，工具调用登记的 B 并保存实测结果。`check` 复核记录、字段、引用关系、AX 快照、证据摘要及能力覆盖。`lock` 保存当前通过结果。执行模型负责核实实际读取路径、独立预期来源和业务数据覆盖范围。
 
 `readiness.py` 的文件绑定不自动证明改造前后产品规格等同；执行模型仍须完成并审阅上述产品保持验收。
 

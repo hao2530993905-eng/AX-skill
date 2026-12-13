@@ -115,41 +115,6 @@ def check_ax(document, project):
 
 
 def check_data(document):
-    require(isinstance(document, dict) and text(document.get("interface_version")),
-            "数据契约须使用新版 interface_version/entrypoints/interfaces 格式；旧契约须迁移、重新验证并锁版")
     validate_data_interfaces(document)
-    if document.get("not_applicable"):
-        return {"entities": [], "read_targets": [], "not_applicable": True}
-    require(text(document.get("application")), "数据契约缺少 application")
-    persistence = document.get("persistence")
-    require(isinstance(persistence, dict), "persistence 须为对象")
-    for field in ("kind", "location_resolution", "reload_semantics"):
-        require(text(persistence.get(field)), f"persistence 缺少 {field}")
-    require(persistence.get("read_boundary") == "committed-storage", "正式数据接口须明确 committed-storage 读取边界")
-    entities = document.get("entities")
-    require(isinstance(entities, dict) and entities, "须声明真实业务 entities")
-    for entity, model in entities.items():
-        require(text(entity) and isinstance(model, dict), "业务实体无效")
-        fields = model.get("fields")
-        require(isinstance(fields, dict) and fields and all(text(k) and text(v) for k, v in fields.items()),
-                f"{entity} 须声明字段名称与类型")
-        require(text(model.get("identity")), f"{entity} 须说明实体定位语义 identity")
-        references = model.get("references", [])
-        require(isinstance(references, list), "references 须为数组")
-        for ref in references:
-            require(isinstance(ref, dict) and ref.get("field") in fields, f"{entity} 关系字段无效")
-            target = entities.get(ref.get("target_entity"), {})
-            require(ref.get("target_field") in target.get("fields", {}) and text(ref.get("semantics")),
-                    f"{entity} 关系目标或语义无效")
-    reads = []
-    for method in document["interfaces"]:
-        mid = method.get("name")
-        require(isinstance(method.get("errors"), list), f"{mid} 须明确 errors（可为空）")
-        require(method.get("read_source") in {"committed-storage", "live-state", "not-a-read"}, f"{mid} 须明确 read_source")
-        if method["category"] == "read":
-            require(method["read_source"] == "committed-storage", f"{mid} 正式数据读取须来自真实持久化存储")
-        if method["read_source"] == "committed-storage":
-            require(text(method.get("reload_semantics")), f"{mid} 须说明强制从存储读取的方法")
-            reads.append(f"data:{mid}")
-    require(reads, "至少须有一个可读取真实持久化内容的公开方法")
-    return {"entities": sorted(entities), "read_targets": sorted(reads), "not_applicable": False}
+    reads = [f"data:{method['name']}" for method in document.get("interfaces", []) if method["category"] == "read"]
+    return {"read_targets": sorted(reads), "not_applicable": document.get("not_applicable", False)}

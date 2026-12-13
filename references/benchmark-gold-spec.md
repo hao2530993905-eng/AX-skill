@@ -1,6 +1,6 @@
 # Gold 用例格式与指标细则
 
-本页直接复用原 Skill 的最新 reference，仅适配 B 接入、文件绑定和命令范围。公共数据 schema 之外的实体/关系与读取边界扩展见 [项目契约](contracts.md)。
+本页直接复用原 Skill 的最新 reference，仅适配 B 接入、文件绑定和命令范围。业务实体与关系的实测步骤见 [机器数据验证](data.md#机器数据验证)。
 
 本页定义 v2 `metric-cases` Benchmark Gold 的唯一目录结构、JSON 契约、去重与失效规则、UI 检查格式与测试工具集；生产流程见 [Benchmark Gold](benchmark-gold.md)，B 回放命令见 [B 回放](benchmark-gold.md#在-b-上回放并交付)。完整命令参数与输入 JSON 摘要见 `benchmark_gold.py <子命令> --help`。
 
@@ -237,7 +237,7 @@ B 在项目根目录维护 `data-interfaces.json`（由 `readiness.py` 与 `benc
 ```
 
 - **必填覆盖要求**：须覆盖全部公开的读（`read`，至少 1 条且 `storage_backed: true`）以及所有写（`write`）、设置（`settings`，此时 `settings_keys` 非空）、导出（`export`）与导入（`import`）方法；`export`/`import` 的格式参数须显式声明 `enum` 或 `enum_ref` 引用 `format_enums`，消除 `appearance` vs `theme`、`endnote-xml` vs `endnote` 等跨实现契约歧义。
-- **纯无状态应用豁免**：若目标应用确实不存在任何持久化业务数据（且无 `data_risk: high` 或 `required`/`light` 机器数据验证），可在 `data-interfaces.json` 中显式声明 `"not_applicable": true`、具体非空泛的 `"not_applicable_reason"` 与 `"interfaces": []`。
+- **纯无状态应用豁免**：若目标应用确实不存在任何持久化业务数据，可在 `data-interfaces.json` 中显式声明 `"not_applicable": true`、具体非空泛的 `"not_applicable_reason"` 与 `"interfaces": []`。
 
 ## F2 连续工作流与 `F1 → F2` 定向失效
 
@@ -277,7 +277,7 @@ B 在项目根目录维护 `data-interfaces.json`（由 `readiness.py` 与 `benc
 - **`D3`（数据完整性与关系）**：校验唯一性约束、引用完整性、删除级联、取消或失败时的原子性，以及无关记录未被误改。
 - **`D4`（外部数据传输正确性）**：比较导入、导出、剪贴板、拖放等外部数据传输前后的内容正确性（URL Handler 等非数据传输型外部系统交互归入 `F1`）；数据准备、文件解析与比较方式、通过条件及工具不可用时的上报要求，见 [D4 的指标说明](d4-metric.md)。
 - **跨实现数据读取与接口契约**：
-  - 生成 `D1`/`D3` 的 Gold 与测试程序时，必须通过软件公开提供的可编程数据访问接口读取已有记录、字段值和对象关系；在 `B` 上实际读取并核实 Gold 预期，测试时调用当前被测 App 的接口对实际数据执行断言（业务实体口径须一致，实体模型见 [数据接口](data.md) 和 [项目契约](contracts.md)）。该接口连同全部公开的写/设置/导入/导出入口均须在项目根目录 `data-interfaces.json` 与 `README.md` 精确声明（作为公开交付契约，并在冻结导出 Gold 时锚定进 `benchmark_gold/data-interfaces.json`）。
+  - 生成 `D1`/`D3` 的 Gold 与测试程序时，必须通过软件公开提供的可编程数据访问接口读取已有记录、字段值和对象关系；在 `B` 上实际读取并核实 Gold 预期，测试时调用当前被测 App 的接口对实际数据执行断言（业务实体口径沿用 [验证记录](contracts.md#验证记录) 的 `entity_model`）。该接口连同全部公开的写/设置/导入/导出入口均须在项目根目录 `data-interfaces.json` 与 `README.md` 精确声明（作为公开交付契约，并在冻结导出 Gold 时锚定进 `benchmark_gold/data-interfaces.json`）。
   - **`D4` 读取口径**：直接解析真实外部文件、剪贴板或拖放两端内容进行比较；接收端没有独立文件时，按 [D4 的指标说明](d4-metric.md) 通过应用的可编程数据访问接口读取实际接收内容。
 - **持久化存储读取边界**：用于数据验证的可编程数据访问接口必须实际查询持久化存储（数据库或磁盘工作文件/文档包等）中的已提交记录、字段值和对象关系，不得仅返回进程内对象、界面状态或 ORM／应用层业务缓存。使用前须确认接口的实际读取路径；对于存在应用层缓存的接口，须使用能够从持久化存储重新加载数据的调用方式，以已提交的落盘数据作为断言依据。数据库引擎或操作系统自身的正常底层缓存不属于此处排除的应用层缓存。
 

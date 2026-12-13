@@ -10,6 +10,7 @@ from pathlib import Path
 from benchmark_harness.core import digest, lock as file_lock, now, read_json, require, sha256, write_json
 from benchmark_harness.macos import app_identity
 from contracts import check_ax, check_data, local_file, same_json, text
+from data_validation import RESULTS, check_reads
 
 CONTRACTS = ("contracts/ax-contract.json", "data-interfaces.json", "public-contract.md", "testability/inventory.json")
 METRICS = {"F1", "F2", "D1", "D3", "D4", "S1", "U1", "U2"}
@@ -87,14 +88,20 @@ def inventory(document):
     return included
 
 
-def check(project):
+def check(project, *, run_data=False):
     root = project_root(project)
+    if run_data:
+        require((root / RESULTS).resolve().is_relative_to(root), "数据结果路径越界")
+        (root / RESULTS).unlink(missing_ok=True)
     fp = fingerprints(root)
-    included = inventory(read_json(root / "testability/inventory.json"))
+    scope = read_json(root / "testability/inventory.json")
+    included = inventory(scope)
     ax = check_ax(read_json(root / "contracts/ax-contract.json"), root)
-    data = check_data(read_json(root / "data-interfaces.json"))
+    contract = read_json(root / "data-interfaces.json")
+    data = check_data(contract)
+    reads = []
     if data["not_applicable"]:
-        require(not any(c["persistent"] or {"D1", "D3"} & set(c["metrics"]) for c in included.values()),
+        require(not any(c["persistent"] or {"D1", "D3"} & set(c["metrics"]) for c in scope["capabilities"]),
                 "存在持久化能力或 D1/D3 时不能豁免数据接口")
     report = read_json(local_file(root, "testability/verification.json"))
     require(report.get("schema_version") == 1, "verification schema_version 无效")
@@ -107,13 +114,18 @@ def check(project):
         cid = item.get("id")
         require(text(cid) and cid not in seen and item.get("kind") in KINDS, "验证 check.id/kind 无效或重复")
         seen.add(cid)
-        require(item.get("status") == "passed" and text(item.get("command")), f"{cid} 缺少通过状态或真实执行说明")
-        require("actual" in item and "expected" in item and same_json(item["actual"], item["expected"]),
-                f"{cid} 实测结果与预期不一致")
+        if item["kind"] == "data_read":
+            require(not data["not_applicable"] and item.get("targets"), f"{cid} 须指定公开查询目标")
+            reads.append(item)
+        else:
+            require(item.get("status") == "passed" and text(item.get("command")), f"{cid} 缺少通过状态或真实执行说明")
+            require("actual" in item and "expected" in item and same_json(item["actual"], item["expected"]),
+                    f"{cid} 实测结果与预期不一致")
         caps = item.get("capabilities")
         require(isinstance(caps, list) and caps and set(caps) <= set(included), f"{cid} 引用了无效能力")
         for cap in caps:
-            covered[cap].add(item["kind"])
+            if item["kind"] != "data_read" or "entity" in item:
+                covered[cap].add(item["kind"])
         item_targets = item.get("targets", [])
         require(isinstance(item_targets, list) and all(t in targets for t in item_targets), f"{cid} targets 不在公开契约中")
         for target in item_targets:
@@ -135,11 +147,15 @@ def check(project):
             required.add("ax_actions")
         if cap["persistent"]:
             required.add("save_reopen")
-        if {"D1", "D3"} & set(cap["metrics"]):
+        if cap["persistent"] or {"D1", "D3"} & set(cap["metrics"]):
             required.add("data_read")
         if "U1" in cap["metrics"]:
             required.add("ui_feedback")
         require(required <= covered[cid], f"{cid} 缺少验证：{sorted(required - covered[cid])}")
+    if reads:
+        result = check_reads(root, config(root)["reference"], contract, report, reads, execute=run_data)
+        data["entities"] = result["entities"]
+        evidence.update(result["evidence"])
     for rel in ax["evidence"]:
         evidence[rel] = sha256(local_file(root, rel))
     evidence["testability/verification.json"] = sha256(root / "testability/verification.json")
@@ -164,7 +180,7 @@ def main():
     init.add_argument("--source", required=True, type=Path)
     init.add_argument("--source-path", action="append", required=True, help="相对源码目录的全部业务与构建输入，可重复")
     init.add_argument("--reference", required=True, type=Path)
-    for command in ("inspect", "check", "lock", "status"):
+    for command in ("inspect", "run-data-checks", "check", "lock", "status"):
         sub.add_parser(command).add_argument("project", type=Path)
     args = parser.parse_args()
     try:
@@ -192,7 +208,7 @@ def main():
                     result.update(lock_valid=False, reason=str(exc))
         else:
             with file_lock(root / ".ax-skill/authoring.lock"):
-                result = check(root)
+                result = check(root, run_data=args.command == "run-data-checks")
                 if args.command == "lock":
                     write_json(root / ".ax-skill/reference-lock.json", {"locked_at": now(), "binding": result["binding"]})
                     result["locked"] = True

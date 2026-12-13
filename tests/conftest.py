@@ -56,29 +56,23 @@ elif command == "export":
             "id": "body", "selector": {"role": "AXTextArea", "name": "Body", "ancestor": {"role": "AXGroup", "name": "Editor"}},
             "attributes": {"value": "Ω", "enabled": True}, "required_attributes": ["value"], "actions": ["AXPress"],
         }]}]})
-    write_json(root / "data-interfaces.json", {"schema_version": 1, "interface_version": "1.0", "application": "ToolFixture",
+    write_json(root / "data-interfaces.json", {"schema_version": 1, "interface_version": "1.0",
         "persistence_mode": "persistent_storage",
-        "persistence": {"kind": "json-file", "location_resolution": "CLI argument", "read_boundary": "committed-storage",
-                        "reload_semantics": "read file on every command"},
-        "entities": {"Record": {"identity": "one record per file", "fields": {"text": "string"}, "references": []}},
         "entrypoints": [{"id": "cli", "kind": "cli", "invocation": "EXEC COMMAND FILE [VALUE]"}],
-        "response_envelope": {"format": "json", "fields": {"text": "string", "error": "string|null"}},
+        "response_envelope": {"format": "json", "fields": {"id": "string", "text": "string", "error": "string|null"}},
         "settings_keys": {}, "format_enums": {},
         "interfaces": [
             {"name": "record.read", "category": "read", "entrypoint": "cli", "invocation": "EXEC read FILE",
              "parameters": [{"name": "file", "type": "path", "required": True}],
-             "returns": {"type": "object", "fields": {"text": "string"}}, "storage_backed": True,
-             "errors": [], "read_source": "committed-storage", "reload_semantics": "new process reads file"},
+             "returns": {"type": "object", "fields": {"id": "string", "text": "string"}}, "storage_backed": True},
             {"name": "record.write", "category": "write", "entrypoint": "cli", "invocation": "EXEC write FILE VALUE",
              "parameters": [{"name": "file", "type": "path", "required": True},
                             {"name": "value", "type": "object", "required": True}],
-             "returns": {"type": "object", "fields": {"text": "string"}},
-             "errors": [{"code": "missing_parent"}], "read_source": "not-a-read"},
+             "returns": {"type": "object", "fields": {"id": "string", "text": "string"}}},
             {"name": "record.export", "category": "export", "entrypoint": "cli", "invocation": "EXEC export FILE OUTPUT",
              "parameters": [{"name": "file", "type": "path", "required": True},
                             {"name": "output", "type": "path", "required": True}],
-             "returns": {"type": "object", "fields": {"exported": "boolean"}},
-             "errors": [], "read_source": "not-a-read"},
+             "returns": {"type": "object", "fields": {"exported": "boolean"}}},
         ]})
     (root / "public-contract.md").write_text("Synthetic tool fixture public contract, not evidence about any target app.\n")
     write_json(root / "testability/inventory.json", {"schema_version": 1, "capabilities": [{
@@ -88,13 +82,22 @@ elif command == "export":
     evidence = root / "evidence/command.json"
     write_json(evidence, {"fixture": "tool test only", "text": "Ω"})
     checks = []
-    for kind, targets in (("ax_actions", ["ax:saved.body"]), ("data_read", ["data:record.read"]),
+    for kind, targets in (("ax_actions", ["ax:saved.body"]),
                           ("save_reopen", []), ("regression", [])):
         checks.append({"id": kind, "kind": kind, "status": "passed", "command": "synthetic fixture for gate unit test",
                        "capabilities": ["body"], "targets": targets, "expected": {"text": "Ω"}, "actual": {"text": "Ω"},
                        "evidence": [{"path": "evidence/command.json", "sha256": sha256(evidence)}]})
+    sample = {"id": "r1", "text": "Ω"}
+    saved = root / "evidence/saved.json"
+    write_json(saved, sample)
+    checks.append({"id": "read", "kind": "data_read", "capabilities": ["body"], "targets": ["data:record.read"],
+                   "command": ["{executable}", "read", "{project}/evidence/saved.json"],
+                   "entity": "Record", "expected": sample,
+                   "evidence": [{"path": "evidence/saved.json", "sha256": sha256(saved)}]})
+    model = {"entities": {"Record": {"keys": ["id"], "fields": ["id", "text"], "references": {}}}}
     write_json(root / "testability/verification.json", {"schema_version": 1, "fingerprints": readiness.fingerprints(root),
-                                                       "checks": checks})
+                                                       "entity_model": model, "checks": checks})
+    readiness.check(root, run_data=True)
     return root
 
 

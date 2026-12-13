@@ -11,6 +11,7 @@
   public-contract.md              # 公开调用说明、AX 规则与版本要求
   testability/inventory.json
   testability/verification.json
+  testability/data-results.json   # run-data-checks 采集的公开查询结果
   evidence/                      # 真实 AX、PNG、命令、返回值、保存及回归证据
   inputs/                        # Gold 定义与套件源码
   benchmark_gold/                # 工具生成；冻结后不可手改
@@ -44,52 +45,7 @@
 
 ## 公开数据接口
 
-采用原 Skill 新版 `schema_version: 1` 公共格式：`interface_version`、`entrypoints`、`response_envelope`、`settings_keys`、`format_enums` 与逐方法 `interfaces`。直接复用原校验器；本 Skill 另外保留 `application`、`persistence`、`entities`，以及方法的 `errors`、`read_source`、`reload_semantics`，用于真实保存读取和关系验收。同一份文件随 Gold 封装，修改后须重新真实验证、锁版并重绑 Gold。
-
-以下只展示一个 CLI 读取入口，不规定所有软件都采用该命令协议。参数和返回类型须精确声明，复杂类型补充公开 schema。应用入口从运行时 app_path 的 Info.plist 发现，APP_EXECUTABLE 是文档占位符。
-
-```json
-{
-  "schema_version": 1,
-  "interface_version": "1.0",
-  "application": "ExampleB",
-  "persistence_mode": "persistent_storage",
-  "persistence": {
-    "kind": "document-file",
-    "location_resolution": "由 --document 绝对路径指定",
-    "read_boundary": "committed-storage",
-    "reload_semantics": "每次调用打开指定磁盘文档，排除未保存编辑"
-  },
-  "entities": {
-    "Paragraph": {
-      "identity": "document 内稳定 id；顺序由 order 字段表达",
-      "fields": {"id": "string", "text": "string", "order": "integer"},
-      "references": []
-    }
-  },
-  "entrypoints": [{
-    "id": "document-cli", "kind": "cli",
-    "invocation": "APP_EXECUTABLE --document PATH --read-json"
-  }],
-  "response_envelope": {"format": "json", "fields": {"paragraphs": "array"}},
-  "settings_keys": {},
-  "format_enums": {},
-  "interfaces": [{
-    "name": "document.read", "category": "read", "entrypoint": "document-cli",
-    "invocation": "APP_EXECUTABLE --document PATH --read-json",
-    "storage_backed": true,
-    "parameters": [{"name": "path", "type": "path", "required": true}],
-    "returns": {"type": "object", "fields": {"paragraphs": "array"}},
-    "errors": [{"code": "invalid_document", "exit": 1}],
-    "read_source": "committed-storage",
-    "reload_semantics": "独立调用直接解析已保存文档，不启动 UI、不触发自动保存"
-  }]
-}
-```
-
-有关系时，实体 `references` 声明 `field`、`target_entity`、`target_field` 和 `semantics`。不能给文档中不存在的关系补一份假模型。列全已公开的数据读/写/设置/导入/导出方法，不为 schema 虚构方法；设置键、默认值和格式枚举按实际实现填写。额外界面实时状态/控制入口在公开调用说明中完整列明，标记 `live-state`，不能冒充持久化 `read` 方法。
-
-旧的 `contract_version` + 入口 `interfaces` + `methods` 格式须显式迁移为新版并重新验证；不要只改版本号或复用旧回执。历史 Gold 的加载兼容由原引擎保留。纯无持久化业务数据的软件可按原格式声明 `not_applicable: true`、具体 `not_applicable_reason`、空 `interfaces`；不能同时声明持久化能力或纳入 D1/D3。
+在 B 项目根目录的 `README.md` 写明公开 CLI/API 调用方式，维护 [`data-interfaces.json` 完整格式与示例](benchmark-gold-spec.md#公开数据接口契约data-interfacesjson)。同步同一版本到工作目录。逐项核对入口、响应结构、设置键、格式枚举，以及全部公开的读、写、设置、导出和导入方法。纯无状态无持久化应用可显式声明 `not_applicable: true`、具体的 `not_applicable_reason` 和空 `interfaces`。
 
 ## 能力清单
 
@@ -112,7 +68,7 @@
 
 ## 验证记录
 
-先完成上述文件并执行 `readiness.py inspect PROJECT`，把完整输出作为 `fingerprints`，然后实际执行验证。证据项的 `sha256` 必须是保存文件的实际 SHA-256。下例只展示单个检查的形状，真实记录需满足全部目标及能力覆盖。
+先执行 `readiness.py inspect PROJECT`，把完整输出填入 `testability/verification.json` 的 `fingerprints`。按实体登记定位键、业务字段和对象关系。将每次查询对应的独立样本证据和 SHA-256 写入 `evidence`。下例展示一项有父子关系的业务查询，方法名、字段和能力 ID 按实际项目填写。
 
 ```json
 {
@@ -122,20 +78,40 @@
     "source_sha256": "实际摘要",
     "contracts_sha256": {"各登记文件的实际相对路径": "实际摘要"}
   },
+  "entity_model": {
+    "entities": {
+      "Record": {
+        "keys": ["id"],
+        "fields": ["id", "title", "parent_id"],
+        "references": {"parent_id": "Record.id"}
+      }
+    }
+  },
   "checks": [{
-    "id": "body_disk_read",
+    "id": "records_saved",
     "kind": "data_read",
-    "status": "passed",
-    "command": "实际执行的调用及隔离输入说明",
     "capabilities": ["edit_body"],
-    "targets": ["data:document.read"],
-    "expected": {"paragraphs": [{"text": "测试正文 Ω", "order": 0}]},
-    "actual": {"paragraphs": [{"text": "测试正文 Ω", "order": 0}]},
-    "evidence": [{"path": "evidence/body-disk-read.json", "sha256": "该文件的实际摘要"}]
+    "targets": ["data:records.list"],
+    "command": ["{executable}", "--data-dir", "{project}/samples/saved", "records.list"],
+    "entity": "Record",
+    "expected": [
+      {"id": "p", "title": "项目", "parent_id": null},
+      {"id": "c", "title": "测试正文 Ω", "parent_id": "p"}
+    ],
+    "evidence": [{"path": "evidence/saved-sample.json", "sha256": "样本证据摘要"}]
   }]
 }
 ```
 
-`kind` 支持 `ax_actions/data_read/save_reopen/regression/ui_feedback`。每个有动作或操作的 AX 控件须由 `ax_actions` 覆盖目标 `ax:state.id`；每个 committed-storage 读取方法须有 `data_read` 覆盖目标 `data:method.name`。一个检查可覆盖多个能力，但目标种类必须正确。
+### 公开查询实测
 
-每个纳入能力都须有 regression；UI 能力还需 ax_actions；持久化能力需 save_reopen；D1/D3 需 data_read；U1 需 ui_feedback。`save_reopen` 与 regression 等检查可以无 targets，但必须有真实操作证据和业务结果，不能只有 `actual: true` 的自我声明。
+- 每个 `read` 方法至少登记一次 `data_read`，每项指定一个 `data:方法名`。用已保存样本预先确定 `expected`。为每种实体提供含定位键与业务字段的非空记录，为每种关系提供实际引用及对应的目标记录。统计查询可以单独核对。
+- CLI 使用参数数组。`{executable}` 解析到登记 B 的主程序，`{project}` 解析到工作目录。JSON 响应按 `response_envelope` 的 `ok_field` 检查成功状态并按 `data_field` 提取数据。可用 `select` 路径数组选取嵌套记录，例如 `["items"]`。
+- 脚本 API、IPC 或其他响应格式可在检查项指定 `"adapter": "testability/query.py"` 和 `"command": ["{app}", "records.list", "{project}/samples/saved"]`。审阅适配器的调用、写入和联网行为。工具以 Python 调用该脚本，传入登记 B 的路径和参数。脚本调用 B 的公开入口，核对返回状态，将查询结果以 JSON 输出到 stdout，失败时以非零状态退出。
+- 运行 `readiness.py run-data-checks PROJECT`，工具采集实际结果并严格区分 JSON 值类型。默认按顺序比较，可按业务语义设置 `mode` 为 `bag`（无序，保留重复次数）或 `set`（集合）。查询结果与构建、源码、契约、样本证据和查询定义一起绑定。
+
+### 其他检查与覆盖
+
+`ax_actions`、`save_reopen`、`regression`、`ui_feedback` 用 `command` 字符串记录实际操作，提供 `id`、`capabilities`、`status: passed`、`expected`、`actual` 和真实 `evidence`。每个有动作或操作的 AX 控件由 `ax_actions` 覆盖目标 `ax:state.id`。
+
+每个纳入能力都须有 `regression`，UI 能力还需 `ax_actions`，持久化能力需 `save_reopen` 与关联业务实体的 `data_read`，D1/D3 需 `data_read`，U1 需 `ui_feedback`。

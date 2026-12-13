@@ -8,7 +8,7 @@
 
 - 先按 [修缮验收](verification.md) 完成 AX、公开数据接口、产品规格保持与回归验证，执行 `readiness.py lock` 锁定 B。软件修缮范围独立于测试选例和数量。
 - 全部正式命令核对 `.ax-skill` 锁版、当前源码、应用与契约。`--reference` 仅用于核对同一 B，不允许切换其他应用。不接入原 Skill 的 A→B 开发阶段或人工验收编排。
-- 项目根目录 `data-interfaces.json` 使用新版公开接口规范，并保留本 Skill 的实体、关系、保存读取边界与完整性要求，格式见 [项目契约](contracts.md)。生成时同步封装，冻结/导出时再次核对；旧契约须显式迁移、真实重验并重新锁版，不能只改字段使旧证据看似有效。
+- 在项目根目录维护 [公开数据接口契约](benchmark-gold-spec.md#公开数据接口契约data-interfacesjson) 与 `README.md` 调用说明。生成 Gold 时同步封装 `data-interfaces.json`，冻结与导出时再次核对。
 - 用例与工具契约见 [Gold 用例格式与指标细则](benchmark-gold-spec.md)。`freeze`、`export` 是可选封装；B 上真实通过和交付是完成条件。
 
 ## 五套业务/数据指标 + 独立 `UI` 套件与三项界面指标

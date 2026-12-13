@@ -1,10 +1,13 @@
 import copy
+import json
+from pathlib import Path
 
 import pytest
 
 from ax_audit import audit
 from benchmark_harness.core import HarnessError, read_json, write_json
 from contracts import ax_nodes, check_ax, check_data, matches, same_json
+from data_validation import validate_entity_model
 
 
 def test_unknown_named_action_is_not_treated_as_missing_function():
@@ -58,14 +61,19 @@ def test_ax_contract_rejects_ambiguous_selector(project):
 
 def test_live_cache_is_insufficient_for_data_contract(project):
     doc = read_json(project / "data-interfaces.json")
-    doc["interfaces"][0]["read_source"] = "live-state"
+    doc["interfaces"][0]["storage_backed"] = False
     with pytest.raises(HarnessError, match="持久化"):
         check_data(doc)
 
 
 def test_invalid_relationship_target_rejected(project):
-    doc = read_json(project / "data-interfaces.json")
-    doc["entities"]["Record"]["references"] = [{"field": "text", "target_entity": "Missing",
-        "target_field": "id", "semantics": "owner"}]
+    doc = read_json(project / "testability/verification.json")
+    doc["entity_model"]["entities"]["Record"]["references"] = {"text": "Missing.id"}
     with pytest.raises(HarnessError, match="关系"):
-        check_data(doc)
+        validate_entity_model(doc)
+
+
+def test_original_public_interface_example_is_accepted():
+    spec = Path(__file__).resolve().parents[1] / "references/benchmark-gold-spec.md"
+    example = spec.read_text().split("## 公开数据接口契约")[1].split("```json")[1].split("```")[0]
+    assert check_data(json.loads(example))["read_targets"] == ["data:list_items"]
