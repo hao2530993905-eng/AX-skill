@@ -19,6 +19,8 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 
 - **数据接口清单（`data-interfaces.json` 硬门禁）** 修缮 `B` 时，须在项目根目录维护符合 `schema_version: 1` 规范的 `data-interfaces.json`，完整声明 `interface_version`、公开 CLI/API 入口（`entrypoints`）、统一响应结构（`response_envelope`）、精确设置键（`settings_keys`）、导入/导出格式枚举（`format_enums`）以及全部读/写/设置/导出/导入接口（`interfaces`，含精确参数名、类型、默认值/枚举与返回字段）。纯无状态无持久化应用可显式声明 `not_applicable: true` 及具体原因。`readiness.py` 与 `benchmark_gold.py` 强制校验该文件，冻结/导出 Benchmark Gold 时自动锚定复制到 `benchmark_gold/data-interfaces.json`。完整契约格式见 [公开数据接口契约（`data-interfaces.json`）](references/benchmark-gold-spec.md#公开数据接口契约data-interfacesjson)。
 
+- 编写 B 的 `data-interfaces.json` 时，按 [B 的公开接口交付说明](references/benchmark-gold-spec.md#b-的公开接口交付说明) 补充精确的调用入口、多步骤业务流程、兼容性要求和真实样例来源。
+
 完成修缮验收后，再按用户约定的数量和指标生成正式测试。
 
 开始工作时先读 [指标与测试程序](references/metrics-and-test-programs.md) 和 [AX 与数据接口的含义](references/ax-and-data-interfaces.md)，明确要验证什么、通过什么路径操作和断言，再调查目标 B。

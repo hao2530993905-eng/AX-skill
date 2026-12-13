@@ -239,6 +239,46 @@ B 在项目根目录维护 `data-interfaces.json`（由 `readiness.py` 与 `benc
 - **必填覆盖要求**：须覆盖全部公开的读（`read`，至少 1 条且 `storage_backed: true`）以及所有写（`write`）、设置（`settings`，此时 `settings_keys` 非空）、导出（`export`）与导入（`import`）方法；`export`/`import` 的格式参数须显式声明 `enum` 或 `enum_ref` 引用 `format_enums`，消除 `appearance` vs `theme`、`endnote-xml` vs `endnote` 等跨实现契约歧义。
 - **纯无状态应用豁免**：若目标应用确实不存在任何持久化业务数据，可在 `data-interfaces.json` 中显式声明 `"not_applicable": true`、具体非空泛的 `"not_applicable_reason"` 与 `"interfaces": []`。
 
+### B 的公开接口交付说明
+
+上例展示基础字段。对有持久化业务数据的 B，须在同一份 `data-interfaces.json` 中补充以下四项，沿用 `schema_version: 1`。以项目根目录文件为准，若包内存在旧版契约，在 README 中标明版本差异。以下片段分别举例，按 B 的实际接口填写。
+
+1. **精确的调用入口**。逐个补充 `entrypoints`，保留 `id`、`kind`、`invocation`。CLI 写明主程序或随包工具、相对 `.app` 的路径或动态发现规则、是否必需、GUI 依赖、工作目录、参数传递、输出通道和编码。HTTP、RPC、IPC 等按实际协议写明启动方式、连接地址或发现方法、认证流程、请求和响应格式，勿写入密钥。以下是独立 CLI 的入口示例。
+
+   ```json
+   {
+     "id": "cli", "kind": "cli", "invocation": "<APP>/Contents/MacOS/wordcraft-cli <subcommand> [arguments]",
+     "executable_mode": "companion", "executable_path": "Contents/MacOS/wordcraft-cli",
+     "required_for_compatibility": true, "requires_gui": false, "working_directory": "independent",
+     "request_transport": "argv", "success_channel": "stdout", "error_channel": "stderr", "encoding": "utf-8"
+   }
+   ```
+
+2. **多步骤业务流程**。在顶层 `workflows` 数组中按顺序记录 B 的典型连续操作。步骤引用已声明的接口，用 `capture` 提取实际返回的 ID、路径或时间戳，后续步骤用 `${变量名}` 引用，并用 `assertions` 标明预期结果。例如文献管理应用创建后回读条目。
+
+   ```json
+   {
+     "name": "create-and-read",
+     "steps": [
+       {"interface": "item.create", "params": {"title": "Example"}, "capture": {"item_key": "$.result.key"}},
+       {"interface": "item.get", "params": {"key": "${item_key}"}, "assertions": {"$.result.title": "Example", "$.result.deleted": 0}}
+     ]
+   }
+   ```
+
+3. **兼容性要求**。在顶层 `compatibility` 声明须保持的公开行为。允许内部实现变化，其他 API 不能替代已声明的公开接口。
+
+   ```json
+   {
+     "mode": "drop-in", "preserve_entrypoints": true, "preserve_protocol": true,
+     "preserve_parameters": true, "preserve_response_schema": true, "preserve_error_behavior": true,
+     "preserve_persistence_semantics": true, "allow_internal_implementation_changes": true,
+     "allow_alternative_public_api_as_replacement": false
+   }
+   ```
+
+4. **真实样例来源**。在各接口的 `examples` 中记录请求、实际响应和适用的退出码或状态码。仅当样例或流程在 B 的交付构建上实际运行并核实后，才可标记 `verified: true`，同时记录构建摘要 `build_sha256`、验证时间 `verified_at`、样例数据来源 `sample_source` 和实际调用结果。未能采集时，在对应接口或流程标记 `verified: false` 并填写 `reason`。脱敏时保留字段类型和关联关系，禁止编造验证结果。
+
 ## F2 连续工作流与 `F1 → F2` 定向失效
 
 `F2` 用例必须设置 `"continuous": true`，且 `steps` 为引用已定义 `F1` 用例的结构化数组：
