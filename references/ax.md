@@ -18,7 +18,7 @@
 
 ## 契约及检查
 
-在 `contracts/ax-contract.json` 中按实际状态声明 role/name/ancestor、操作、必要属性和值，引用从当前 B 实际采集的快照；示例见 [文件格式](contracts.md)。验收检查分两部分：
+先按[两轮 AX 复核](ax-review.md)独立检查实际界面与运行时属性，再对照并补全 `contracts/ax-contract.json` 中的 role/name/ancestor、操作、必要属性和值。引用当前 B 的真实快照，示例见[文件格式](contracts.md)。以下记录用于核对已声明的内容：
 
 1. `check_ax` 检查当前快照是否具有明确目标、数量、真实动作和约定状态。
 2. `verification.json` 记录每个动作目标的真实操作及结果，覆盖 `ax:状态ID.控件ID`。快照里存在 AXPress 不能证明该动作已成功执行。

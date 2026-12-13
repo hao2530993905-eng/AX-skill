@@ -26,7 +26,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 - [指标与测试程序](references/metrics-and-test-programs.md)：八项指标分别验证什么，pytest 测试的结构、实际代码示例和通过条件。
 - [AX 与数据接口定义](references/ax-and-data-interfaces.md)：两种接口各自暴露什么、如何使用、持久化与未保存状态的区别。
 - 可测性调查、AX 改造、持久化接口、回归验证及测试交付流程。
-- `ax_audit.py`：分析已有 AX 快照中的定位与观测风险，保留采集范围边界。
+- [两轮 AX 复核](references/ax-review.md)由 AI 直接对照截图与 AX 树检查覆盖和命名，再检查运行时角色、属性和动作。无需人工审批。
 - `readiness.py`：校验契约与验证证据，绑定源码、构建和文件摘要；锁版过期时拒绝生产正式 Gold。
 - `benchmark_gold.py` 和 [Benchmark Gold reference](references/benchmark-gold.md)：直接复制原 Skill，仅适配现成 B 的配置与锁版门禁；保留原 plan/generate/validate/ui-checks/run/check/status/reset-reference/freeze/export 流程、用例格式和 testkit。
 - `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
@@ -36,7 +36,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 
 ## 环境与验证
 
-文档和 JSON/AX 审计可离线使用；真实应用测试需要 macOS、图形登录会话、Xcode Command Line Tools，以及实际所需的辅助功能、事件注入和屏幕录制权限。
+已采集的截图与 AX 快照可以离线对照。真实应用检查需要 macOS、图形登录会话、Xcode Command Line Tools，以及实际所需的辅助功能、事件注入和屏幕录制权限。
 
 ```bash
 python3 -m venv .venv

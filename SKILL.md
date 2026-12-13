@@ -66,7 +66,7 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 | --- | --- | --- |
 | 调查 | 记录 B 原始版本与发行规格基线，按原构建配置隔离运行；盘点功能、流程、AX 状态、保存格式和已有接口；区分已验证、未核实、缺陷与不适用项 | [调查与范围](references/discovery.md)、[环境](references/environment.md) |
 | 契约与改造 | 按真实功能补名称、角色、分区、内容、状态和动作；在 B 中实现可编程数据访问接口，维护 README、`data-interfaces.json` 与能力清单 | [AX](references/ax.md)、[数据接口](references/data.md)、[文件格式](references/contracts.md) |
-| 验证与锁版 | 验收 AX、接口覆盖及产品规格保持，实际验证操作、UI 保存与磁盘读取一致、关闭重开、交互反馈和回归；证据绑定当前构建、源码、契约；执行 `readiness.py run-data-checks`，通过 `check` 与 `lock` | [验证与门槛](references/verification.md) |
+| 验证与锁版 | 锁版前由 AI 亲自完成[两轮 AX 复核](references/ax-review.md)，先核对可见控件和命名，再核对运行时角色、属性和动作。修复缺陷并复查受影响区域。验证接口覆盖、产品规格、实际操作、UI 保存与磁盘读取、关闭重开、交互反馈和回归。证据绑定当前构建、源码、契约，执行 `readiness.py run-data-checks`，通过 `check` 与 `lock` | [两轮 AX 复核](references/ax-review.md)、[验证与门槛](references/verification.md) |
 | 测试生成与 B 回放 | 按约定数量和指标设计独立用例；在锁定 B 上真实执行、断言并采集 AX/PNG/反馈；随 Gold 生成软件 C 的统一测试入口，软件修缮与测试回放两项验收通过后交付 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/benchmark-gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
 
 - **评测与报告**：用户要求基于 v2 Benchmark Gold，通过 `harness.py test` 或 `harness.py blackbox run` 评测基于 `B` 复刻的候选 App `C`（支持仅业务 `--metric F1`、仅 UI `--metric UI` 与全量 `F1`–`D4` + `UI` 三种模式；省略 `--candidate` 时默认回退 `reference_b`，也可显式传 `--candidate` 评测 `C` 或原版 `A` 跨实现抽检）并生成/核验报告时，读 [评测与报告](references/evaluation.md)。
@@ -78,7 +78,7 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 ```bash
 python3 "$SKILL_DIR/scripts/readiness.py" init "$PROJECT_DIR" \
   --source "$SOURCE_DIR" --source-path src --source-path package.json --reference "$APP_B"
-python3 "$SKILL_DIR/scripts/ax_audit.py" "$PROJECT_DIR/evidence/home.ax.json"
+# 改造后按 references/ax-review.md 完成两轮 AI 复核，更新契约与证据后再锁版
 python3 "$SKILL_DIR/scripts/readiness.py" inspect "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" run-data-checks "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/readiness.py" check "$PROJECT_DIR"
@@ -96,7 +96,7 @@ python3 "$SKILL_DIR/scripts/package_tests.py" "$PROJECT_DIR" "$PROJECT_DIR/TestP
 
 交付改造源码、构建方法与可运行应用；能力清单和问题处理记录；公开 AX/数据接口契约与调用说明；可执行测试源码、前置样例、依赖和[软件 C 的统一测试入口](references/benchmark-gold.md#生成软件-c-的统一测试入口)；绑定版本的 Gold、B 上真实通过记录和回放命令。
 
-1. AX：已盘点软件的实际功能入口和主要界面状态；业务模块及交互对象的含义明确，定位信息、状态和操作能力与真实界面一致。通过实际操作验证目标可定位、操作可完成、结果可观察。虚拟化内容可经导航到达并重新获取信息。
+1. AX 验收由 AI 自主完成两轮复核，无需人工确认。逐个主要界面状态说明覆盖范围、缺陷、修复结果及证据。检查范围包含契约外的控件和属性，不能用自写审计脚本、契约校验或 S1 得分代替。业务模块及交互对象的含义明确，定位信息、状态和操作能力与真实界面一致。沿用已有操作验证，虚拟化内容可经导航到达并重新获取信息。
 
 2. 数据接口验收时，通过 B 的公开接口实查已保存样本，核对业务记录、字段值和对象关系。逐项核对 `README.md`、`data-interfaces.json` 与公开读、写、设置、导出和导入入口的实际调用结果。
 
