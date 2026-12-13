@@ -123,10 +123,12 @@ def test_b_replay_rejects_external_application_override(project):
     assert result.returncode == 2 and "unrecognized arguments" in result.stderr
 
 
-def test_external_evaluation_command_is_not_exposed():
-    result = subprocess.run([sys.executable, str(SCRIPTS / "harness.py"), "test", "--candidate", "/unrelated.app"],
-                            capture_output=True, text=True)
-    assert result.returncode == 2 and "invalid choice" in result.stderr
+@pytest.mark.parametrize("command", [("test",), ("blackbox", "run")])
+def test_external_evaluation_uses_upstream_options(command):
+    result = subprocess.run([sys.executable, str(SCRIPTS / "harness.py"), *command, "--help"],
+                            capture_output=True, text=True, check=True)
+    for option in ("--candidate", "--gold", "--metric", "--case", "--tests", "--allow-validated"):
+        assert option in result.stdout
 
 
 def set_query_fixture(project, payload, expected):

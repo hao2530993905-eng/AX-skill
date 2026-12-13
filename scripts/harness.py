@@ -1,4 +1,4 @@
-"""B-only adapter for the original Skill's unmodified replay and reporting tools."""
+"""Upstream evaluation CLI with locked B replay for AX projects."""
 import argparse
 import json
 import os
@@ -18,10 +18,16 @@ import readiness  # noqa: E402
 
 
 def main():
+    argv = sys.argv[1:]
+    # Preserve the original AX shorthand alongside upstream gold-check GOLD_DIR.
+    project_check = (len(argv) == 2 and argv[0] == "gold-check"
+                     and (Path(argv[1]).expanduser() / ".ax-skill").is_dir())
+    if argv[:1] != ["replay"] and not project_check:
+        if argv in ([], ["-h"], ["--help"]):
+            print("AX 项目另支持 replay PROJECT（锁定 B 回放）与 gold-check PROJECT", flush=True)
+        return upstream_main(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    doctor = sub.add_parser("doctor", help="复用原 Skill 的环境检查与原生工具编译")
-    doctor.add_argument("--cache", type=Path, default=Path(".harness/bin"))
     sub.add_parser("gold-check", help="校验当前 B 的测试包").add_argument("project", type=Path)
     replay = sub.add_parser("replay", help="在项目锁定的 B 上回放测试")
     replay.add_argument("project", type=Path)
@@ -29,14 +35,8 @@ def main():
     replay.add_argument("--case", action="append")
     replay.add_argument("--output", type=Path)
     replay.add_argument("--cache", type=Path)
-    for command in ("verify", "report"):
-        sub.add_parser(command).add_argument("run", type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "doctor":
-            return upstream_main(["doctor", "--cache", str(args.cache)])
-        if args.command in {"verify", "report"}:
-            return upstream_main([args.command, str(args.run)])
         project = readiness.project_root(args.project)
         with lock(project / ".ax-skill/authoring.lock"):
             bound, identity = context(project)

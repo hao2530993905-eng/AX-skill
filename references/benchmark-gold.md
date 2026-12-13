@@ -1,13 +1,13 @@
 # Benchmark Gold 生产与 B 回放
 
-本页直接复用原 replicate-macos-app 的最新生产流程；仅适配已修缮 B 的配置、锁版与执行边界。测试程序用于后续对复刻软件 C 的测试；本 Skill 在 B 上真实回放通过并交付后结束。
+本页直接复用原 replicate-macos-app 的最新生产流程；仅适配已修缮 B 的配置、锁版与执行边界。测试程序随统一入口交付，后续按需评测候选软件 C。
 
 **基本原则**：生成F类测试程序时，覆盖软件常用、主要的功能点和具有代表性的完整工作流，同时尽量挑选难度较高，难以复刻，容易失败的点进行生成。
 
 ## 前提与边界
 
 - 先按 [修缮验收](verification.md) 完成 AX、公开数据接口、产品规格保持与回归验证，执行 `readiness.py lock` 锁定 B。软件修缮范围独立于测试选例和数量。
-- 全部正式命令核对 `.ax-skill` 锁版、当前源码、应用与契约。`--reference` 仅用于核对同一 B，不允许切换其他应用。不接入原 Skill 的 A→B 开发阶段或人工验收编排。
+- Gold 生产与 B 回放命令核对 `.ax-skill` 锁版、当前源码、应用与契约。`--reference` 仅用于核对同一 B，不允许切换其他应用。不接入原 Skill 的 A→B 开发阶段或人工验收编排。
 - 在项目根目录维护 [公开数据接口契约](benchmark-gold-spec.md#公开数据接口契约data-interfacesjson) 与 `README.md` 调用说明。生成 Gold 时同步封装 `data-interfaces.json`，冻结与导出时再次核对。
 - 用例与工具契约见 [Gold 用例格式与指标细则](benchmark-gold-spec.md)。`freeze`、`export` 是可选封装；B 上真实通过和交付是完成条件。
 
@@ -30,7 +30,7 @@
   - **业务套件与 `UI` 套件严格解耦（Decision 1A）**：新建 Gold 在 `generate` 阶段**硬阻断**在业务指标（`F1`/`F2`/`D1`/`D3`/`D4`）用例中调用 `capture_ui_checkpoint(...)`；`validate` 仅在 `--metric UI` 时设置 `GOLD_CAPTURE_UI_REF=1` 并自动采证写入 `ui_checks.json`（永不从 `F1`–`D4` 验证中收获 UI 基线）。每条 `UI` 用例必须调用 `capture_ui_checkpoint(...)`（直接或经同文件/套件辅助函数），且当 `F1` 包含真实 GUI 启动时，全部 `UI` 用例都须启动并交互真实 GUI 实例。已构建的历史 v2 Gold（含 `F1`/`F2` 归属的 `ui_checks.json`）在加载、评测与核验层面保持 100% 向后兼容。
   - **GUI 应用整包冻结/导出 `UI` 门禁（Decision 2A）**：当 Gold 为 GUI 应用（`F1`/`F2` 包含 GUI 执行覆盖）时，整包 `freeze`（省略 `--metric`）与 `export` **强制要求包含已冻结的独立 `UI` 套件**（且 `ui_checks.json` 至少含 1 个归属 `UI` 的检查点），除非在生成配置中显式提供具体非空泛的 `ui_coverage_reason`（或 `gui_coverage_reason`）说明豁免原因；纯 CLI/无头应用不强制要求 `UI` 套件。
   - **静态测试卫生与 GUI 覆盖门禁**：**拒绝向 `capture_ui_checkpoint(...)` 硬编码 `state_changed=True`**、**拒绝轮询包装外的单次 `ax.find`/`ax.find_text_elements`/`ax.get` 及同文件单层 AX 查询 helper 断言（即便前置有 `eventually`/`wait_for` 亦不可豁免，请改用 `ax.wait_for(...)` 或 `testkit` 的 `wait_until(...)`）**、**要求 `F2` 在真实 GUI 实例中运行（拒绝纯 CLI/无头 `F2`）**、**禁止 `F1` 超过半数用例仅为 CLI/无头调用而缺少具体 `gui_coverage_reason`**、**禁止 GUI 应用的 `D1` 为 100% 纯无头 CLI 或低于 25% 真实 GUI 写入重开门槛（总用例 `>= 4` 时至少 `ceil(total/4)` 条 GUI，除非提供具体 `gui_coverage_reason`）**，并在 `status`/`check`/`validate` 中显式输出各指标 GUI/CLI 占比、`ui_suite` 状态与 `D3` 告警（`execution_coverage`）。
-- **三项界面指标（`S1`/`U1`/`U2`）**：由独立 `UI` 套件以 `reference_b` 的 AX 树、动作前后响应与无损窗口 PNG 为基准写入 `ui_checks.json`（`metric: "UI"`，`case_id: "UI_..."`），用于 B 回放时计算 `S1`（`semantic_v2`，排除被动 `AXStaticText` 含 WKWebView 文本节点并自动脱敏随机存储键/UUID）、`U1`（交互反馈；对 `metric == "UI"` 检查点禁止从用例通过反推 `business_predicates`，强制校验真实 `before_ax`/`ax_snapshot` 差异、公开状态差异或显式 `state_change_reason`）与 `U2`（`v1.0-three-metrics`：SSIM/LPIPS/PSNR，无 LPIPS 降级时以 SSIM 为主导）。`UI` 用例编写规范见 [独立 `UI` 套件与 UI 检查契约](benchmark-gold-spec.md#ui-检查契约ui_checksjsons1--u1--u2)。
+- **三项界面指标（`S1`/`U1`/`U2`）**：由独立 `UI` 套件以 `reference_b` 的 AX 树、动作前后响应与无损窗口 PNG 为基准写入 `ui_checks.json`（`metric: "UI"`，`case_id: "UI_..."`），供 B 回放及后续评测 `C` 自动计算 `S1`（`semantic_v2`，排除被动 `AXStaticText` 含 WKWebView 文本节点并自动脱敏随机存储键/UUID）、`U1`（交互反馈；对 `metric == "UI"` 检查点禁止从用例通过反推 `business_predicates`，强制校验真实 `before_ax`/`ax_snapshot` 差异、公开状态差异或显式 `state_change_reason`）与 `U2`（`v1.0-three-metrics`：SSIM/LPIPS/PSNR，无 LPIPS 降级时以 SSIM 为主导）。`UI` 用例编写规范见 [独立 `UI` 套件与 UI 检查契约](benchmark-gold-spec.md#ui-检查契约ui_checksjsons1--u1--u2)。
 
 ## 执行流程
 
@@ -91,4 +91,24 @@ python3 "$SKILL_DIR/scripts/harness.py" verify "$RUN_DIR"
 python3 "$SKILL_DIR/scripts/harness.py" report "$RUN_DIR"
 ```
 
-`RUN_DIR` 取本次 replay 输出。入口从锁版读取 B，接受已 validated/frozen 的用例。纳入用例满足当前 minimums 并在 B 上通过，交付测试源码、样例、依赖、公开契约、Gold、AX/PNG/反馈证据和回放记录后结束。S1 自动提取的覆盖边界及额外正文/关系断言见 [AX 说明](ax.md)。软件修缮、产品保持和测试回放分别验收；冻结/导出不增加后续执行阶段。
+`RUN_DIR` 取本次 replay 输出。入口从锁版读取 B，接受已 validated/frozen 的用例。纳入用例满足当前 minimums 并在 B 上通过，交付测试源码、样例、依赖、公开契约、Gold、AX/PNG/反馈证据、回放记录及下述统一入口。S1 自动提取的覆盖边界及额外正文/关系断言见 [AX 说明](ax.md)。软件修缮、产品保持和测试回放分别验收；冻结/导出不增加后续执行阶段。
+
+## 生成软件 C 的统一测试入口
+
+交付测试程序时执行以下命令，目标使用新目录。将用例专用依赖和 D4 解析器的安装说明补充到包内 README。
+
+```bash
+python3 "$SKILL_DIR/scripts/package_tests.py" "$PROJECT_DIR" "$PROJECT_DIR/TestPackage"
+```
+
+独立测试包包含 `run_tests.py`、原版 `scripts/harness.py` 与 `scripts/benchmark_harness/`、依赖声明和 `benchmark_gold/`。Gold 按 `manifest.json` 及其 `files` 清单复制，保留用例、样例、公开接口契约和参考证据。封装不改变指标状态，不要求另行冻结、导出、重复回放或提供 C。
+
+后续评测外部复刻版 **`C`** 时务必显式传 `--candidate "$CANDIDATE_APP"`。以下命令在测试包根目录执行，`run_tests.py` 调用 `harness.py test`。全量正式评测使用已冻结的 Gold。已验证尚未冻结的指标追加 `--allow-validated`，部分包通过 `--metric` 或 `--case` 选择已有用例。
+
+```bash
+python3 run_tests.py --candidate "$CANDIDATE_APP"
+python3 run_tests.py --candidate "$CANDIDATE_APP" --metric F1 --metric D1
+python3 run_tests.py --candidate "$CANDIDATE_APP" --metric UI --allow-validated
+```
+
+`harness.py test` 与 `harness.py blackbox run` 共用统一的 v2 分指标执行引擎（`metric_runner.execute_run`）。候选专用测试驱动、分指标统计、S1/U1/U2 自动评分及报告见[评测与报告](evaluation.md)。

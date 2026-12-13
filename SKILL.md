@@ -1,11 +1,11 @@
 ---
 name: software-ax-interface
-description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，生成 F1/F2/D1/D3/D4 及 S1/U1/U2 的测试程序和 Gold，并在 B 上真实回放验证。软件修缮与测试分别验收，修缮范围独立于测试选例和数量。适用于原生、Electron、WebView 和自绘软件，允许参考原软件的 AX 信息与数据接口。
+description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，生成 F1/F2/D1/D3/D4 及 S1/U1/U2 的测试程序和 Gold，在 B 上真实回放验证，交付统一测试入口，并按需通过 harness.py 对候选 App C 执行隔离 pytest 评测与报告生成。软件修缮与测试分别验收，修缮范围独立于测试选例和数量。适用于原生、Electron、WebView 和自绘软件，允许参考原软件的 AX 信息与数据接口。
 ---
 
 # 软件 AX 与接口完善
 
-输入是已有开源软件 **B 的源码、构建方式和可运行应用**。测试程序用于后续对复刻软件 C 的测试。
+输入是已有开源软件 **B 的源码、构建方式和可运行应用**。`B` 是修缮后验收的开源参考版（`reference_b`），`C` 是外部 Agent 基于 `B` 复刻得到的待评测候选版。
 
 ## 任务要求
 
@@ -58,6 +58,8 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 
 ## 工作流
 
+每次开始或恢复任务，先按 [D4 解析工具清单](references/d4-metric.md) 检查本地已有环境，实际检查所需 Python 包能否导入、命令行工具能否调用。优先复用可用环境，只补齐缺失项。
+
 每次只读取当前阶段需要的参考文档。用户已经明确授权改造和生成测试时，持续推进；只在缺失必要输入、超出授权范围或需要实际系统权限时请求协助，不沿用旧 Skill 的 A/B 人工确认流程。
 
 | 阶段 | 工作与完成条件 | 按需阅读 |
@@ -65,7 +67,9 @@ AX 应为测试程序提供完整的界面操作信息：业务模块和交互�
 | 调查 | 记录 B 原始版本与发行规格基线，按原构建配置隔离运行；盘点功能、流程、AX 状态、保存格式和已有接口；区分已验证、未核实、缺陷与不适用项 | [调查与范围](references/discovery.md)、[环境](references/environment.md) |
 | 契约与改造 | 按真实功能补名称、角色、分区、内容、状态和动作；在 B 中实现可编程数据访问接口，维护 README、`data-interfaces.json` 与能力清单 | [AX](references/ax.md)、[数据接口](references/data.md)、[文件格式](references/contracts.md) |
 | 验证与锁版 | 验收 AX、接口覆盖及产品规格保持，实际验证操作、UI 保存与磁盘读取一致、关闭重开、交互反馈和回归；证据绑定当前构建、源码、契约；执行 `readiness.py run-data-checks`，通过 `check` 与 `lock` | [验证与门槛](references/verification.md) |
-| 测试生成与 B 回放 | 按约定数量和指标设计独立用例；在锁定 B 上真实执行、断言并采集 AX/PNG/反馈；软件修缮与测试回放两项验收通过后交付 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/benchmark-gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
+| 测试生成与 B 回放 | 按约定数量和指标设计独立用例；在锁定 B 上真实执行、断言并采集 AX/PNG/反馈；随 Gold 生成软件 C 的统一测试入口，软件修缮与测试回放两项验收通过后交付 | [指标与程序](references/metrics-and-test-programs.md)、[Gold 与 B 回放](references/benchmark-gold.md)、[用例格式与 testkit](references/benchmark-gold-spec.md) |
+
+- **评测与报告**：用户要求基于 v2 Benchmark Gold，通过 `harness.py test` 或 `harness.py blackbox run` 评测基于 `B` 复刻的候选 App `C`（支持仅业务 `--metric F1`、仅 UI `--metric UI` 与全量 `F1`–`D4` + `UI` 三种模式；省略 `--candidate` 时默认回退 `reference_b`，也可显式传 `--candidate` 评测 `C` 或原版 `A` 跨实现抽检）并生成/核验报告时，读 [评测与报告](references/evaluation.md)。
 
 ## 工具入口
 
@@ -82,13 +86,15 @@ python3 "$SKILL_DIR/scripts/readiness.py" lock "$PROJECT_DIR"
 python3 "$SKILL_DIR/scripts/benchmark_gold.py" plan "$PROJECT_DIR"
 # 完成用例生成及各指标 validate 后，可进行最终 B 回放：
 python3 "$SKILL_DIR/scripts/harness.py" replay "$PROJECT_DIR"
+# 交付测试程序时生成独立测试包，目标为新目录
+python3 "$SKILL_DIR/scripts/package_tests.py" "$PROJECT_DIR" "$PROJECT_DIR/TestPackage"
 ```
 
 `src`、`package.json` 仅为示例；按项目实际结构登记所有业务源码、资源及构建配置输入。`init` 不创建假契约或假证据。`check` 失败就修复并重新验证；`lock` 只验证证据一致性，不能代替真实应用验证。改动构建、源码、契约或验证证据后旧锁失效，Gold 必须重新绑定并验证。
 
 ## 交付与完成标准
 
-交付改造源码、构建方法与可运行应用；能力清单和问题处理记录；公开 AX/数据接口契约与调用说明；可执行测试源码、前置样例和依赖；绑定版本的 Gold、B 上真实通过记录和回放命令。
+交付改造源码、构建方法与可运行应用；能力清单和问题处理记录；公开 AX/数据接口契约与调用说明；可执行测试源码、前置样例、依赖和[软件 C 的统一测试入口](references/benchmark-gold.md#生成软件-c-的统一测试入口)；绑定版本的 Gold、B 上真实通过记录和回放命令。
 
 1. AX：已盘点软件的实际功能入口和主要界面状态；业务模块及交互对象的含义明确，定位信息、状态和操作能力与真实界面一致。通过实际操作验证目标可定位、操作可完成、结果可观察。虚拟化内容可经导航到达并重新获取信息。
 

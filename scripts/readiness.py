@@ -79,6 +79,7 @@ def inventory(document):
         require(cap.get("interaction") in {"ui", "api", "transfer"}, f"{cid} interaction 无效")
         metrics = cap.get("metrics")
         require(isinstance(metrics, list) and all(m in METRICS for m in metrics), f"{cid} metrics 无效")
+        require(cap.get("kind", "feature") in ("feature", "workflow"), f"{cid} kind 无效")
         if cap["included"]:
             require(cap["status"] == "verified" and metrics, f"{cid} 纳入项须真实验证并声明指标")
             included[cid] = cap
@@ -86,6 +87,18 @@ def inventory(document):
             require(text(cap.get("reason")), f"{cid} 排除项须有 reason")
     require(included, "没有已验证纳入项")
     return included
+
+
+def gold_scope(included):
+    features, workflows = [], []
+    for cid, cap in sorted(included.items()):
+        # Historical inventories used metric tags for both roles on one capability.
+        kind = cap.get("kind")
+        if kind == "workflow" or (kind is None and "F2" in cap["metrics"]):
+            workflows.append(cid)
+        if kind == "feature" or (kind is None and set(cap["metrics"]) != {"F2"}):
+            features.append(cid)
+    return {"feature_ids": features, "workflow_ids": workflows}
 
 
 def check(project, *, run_data=False):
@@ -160,6 +173,7 @@ def check(project, *, run_data=False):
         evidence[rel] = sha256(local_file(root, rel))
     evidence["testability/verification.json"] = sha256(root / "testability/verification.json")
     binding = {"schema_version": 1, "mode": "existing-b", "fingerprints": fp, "evidence_sha256": evidence}
+    binding["scope"] = gold_scope(included)
     return {"passed": True, "binding": binding, "capabilities": sorted(included),
             "metrics": sorted({m for c in included.values() for m in c["metrics"]}), "ax": ax, "data": data}
 
@@ -168,7 +182,11 @@ def binding(project):
     root = project_root(project)
     saved = read_json(root / ".ax-skill/reference-lock.json")
     current = check(root)["binding"]
-    require(same_json(saved.get("binding"), current), "B 锁版已失效：重新验证、lock，并 reset-reference 后重跑 Gold")
+    recorded = saved.get("binding")
+    if isinstance(recorded, dict) and "scope" not in recorded:
+        # The locked inventory digest already covers all inputs to gold_scope.
+        recorded = {**recorded, "scope": current["scope"]}
+    require(same_json(recorded, current), "B 锁版已失效：重新验证、lock，并 reset-reference 后重跑 Gold")
     return current
 
 

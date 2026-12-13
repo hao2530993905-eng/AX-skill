@@ -2,7 +2,7 @@
 
 本页直接复用原 Skill 的最新 reference，仅适配 B 接入、文件绑定和命令范围。业务实体与关系的实测步骤见 [机器数据验证](data.md#机器数据验证)。
 
-本页定义 v2 `metric-cases` Benchmark Gold 的唯一目录结构、JSON 契约、去重与失效规则、UI 检查格式与测试工具集；生产流程见 [Benchmark Gold](benchmark-gold.md)，B 回放命令见 [B 回放](benchmark-gold.md#在-b-上回放并交付)。完整命令参数与输入 JSON 摘要见 `benchmark_gold.py <子命令> --help`。
+本页定义 v2 `metric-cases` Benchmark Gold 的唯一目录结构、JSON 契约、去重与失效规则、UI 检查格式与测试工具集；生产流程见 [Benchmark Gold](benchmark-gold.md)，B 回放命令见 [B 回放](benchmark-gold.md#在-b-上回放并交付)，候选 C 评测见[评测与报告](evaluation.md)。完整命令参数与输入 JSON 摘要见 `benchmark_gold.py <子命令> --help`。
 
 ## 包结构与 `manifest.json`（Schema v2）
 
@@ -37,7 +37,7 @@
   - `schema_version: 2`、`format: "metric-cases"`、`gold_id`、`version`（`manifest["version"]` 与 `metrics[m]["version"]` 统一默认 `"v1"`）。
   - `status`：当 `metrics` 中配置了 `UI` 套件时，须全部 6 个通道（`F1`–`D4` + `UI`）均 `frozen` 才为 `"frozen"`、均处于 `validated`/`frozen` 为 `"validated"`；未配置 `UI` 时（CLI/无头或豁免/历史包）按 5 个业务指标判定；否则为 `"draft"`。
   - `created_at`、`updated_at`、`manifest_sha256`（不含 `manifest_sha256` 字段本身的摘要）。
-  - `minimums`、`minimums_reason` 与 `minimums_per_metric_reasons`：业务指标默认 `{"F1": 250, "F2": 80, "D1": 150, "D3": 150, "D4": 40}`、安全下限 `{"F1": 10, "F2": 5, "D1": 10, "D3": 10, "D4": 5}`；独立 `UI` 套件默认 `minimums["UI"] = 10`、安全下限 `3`（`generate --metric UI` 时自动纳入或支持 `{"UI": N}` 单独指定）。`minimums` 须包含 5 个业务指标键并可附加 `"UI"` 键，每个值均为 `>= 1` 的整数；偏离业务默认值时**必须提供具体有意义的 `minimums_reason`**（至少 8 个非空白字符，禁止空泛占位词），将 `minimums["UI"]` 压至 `< 10` 时须提供 `minimums_reason` 或 `minimums_per_metric_reasons["UI"]`。当 `project_binding.scope` 提供已确认能力/工作流范围时，已确认范围包含 `>= 5` 个工作流时禁止将 `F2` 压缩至 `< 5`，包含 `>= 10` 个功能时禁止将 `F1` 压缩至 `< 10`，包含 `>= 5` 个功能时压缩任一指标至安全下限以下（含 `UI < 3`）或将 `D1`/`D3` 压缩至默认值 50%（`< 75`）以下均须提供逐指标 `minimums_per_metric_reasons`。**业务指标与 `UI` 套件的 `minimums` 冻结锁彼此独立**：业务指标冻结后锁定 `F1`–`D4` 的 `minimums`，仍可独立添加/验证/冻结 `UI`；`UI` 冻结后锁定 `minimums["UI"]`，仍可独立调整未冻结的业务 `minimums`。任一指标处于 `frozen` 时锁定全局 `gui_coverage_reason`、`ui_coverage_reason`、`normalization` 与 `u2` 配置。
+  - `minimums`、`minimums_reason` 与 `minimums_per_metric_reasons`：业务指标默认 `{"F1": 250, "F2": 80, "D1": 150, "D3": 150, "D4": 40}`、安全下限 `{"F1": 10, "F2": 5, "D1": 10, "D3": 10, "D4": 5}`；独立 `UI` 套件默认 `minimums["UI"] = 10`、安全下限 `3`（`generate --metric UI` 时自动纳入或支持 `{"UI": N}` 单独指定）。`minimums` 须包含 5 个业务指标键并可附加 `"UI"` 键，每个值均为 `>= 1` 的整数；偏离业务默认值时**必须提供具体有意义的 `minimums_reason`**（至少 8 个非空白字符，禁止空泛占位词），将 `minimums["UI"]` 压至 `< 10` 时须提供 `minimums_reason` 或 `minimums_per_metric_reasons["UI"]`。在包含 `project_binding` 的复刻项目中，已确认范围包含 `>= 5` 个工作流时禁止将 `F2` 压缩至 `< 5`，包含 `>= 10` 个功能时禁止将 `F1` 压缩至 `< 10`，包含 `>= 5` 个功能时压缩任一指标至安全下限以下（含 `UI < 3`）或将 `D1`/`D3` 压缩至默认值 50%（`< 75`）以下均须提供逐指标 `minimums_per_metric_reasons`。**业务指标与 `UI` 套件的 `minimums` 冻结锁彼此独立**：业务指标冻结后锁定 `F1`–`D4` 的 `minimums`，仍可独立添加/验证/冻结 `UI`；`UI` 冻结后锁定 `minimums["UI"]`，仍可独立调整未冻结的业务 `minimums`。任一指标处于 `frozen` 时锁定全局 `gui_coverage_reason`、`ui_coverage_reason`、`normalization` 与 `u2` 配置。
   - `gui_coverage_reason`（可选）：当 `F1` 套件因软件确以 CLI/无头为主而超过半数为无头用例，或当 GUI 应用的 `D1` 套件因确无 GUI 写入路径而低于 `D1` 真实 GUI 覆盖门槛时，须提供的具体说明。
   - `ui_coverage_reason`（可选）：当 GUI 应用（`F1`/`F2` 包含 GUI 覆盖）在整包 `freeze`/`export` 时确需豁免独立 `UI` 套件（未生成 `metrics/UI.json`）时，须提供的具体非空泛说明（若已提供具体 `gui_coverage_reason` 亦可作为豁免依据；纯 CLI/无头应用无需填写）。
   - `data_interfaces`：包内 `data-interfaces.json` 的路径、SHA-256、`schema_version`、`interface_version`、`interface_count`、`categories` 与状态（历史 Gold 包无此文件时向后兼容加载）。
@@ -107,7 +107,7 @@
 - **Decision 1A：业务套件与独立 `UI` 套件硬隔离**：
   - 新建 Gold 在 `benchmark_gold.py generate` 阶段**硬阻断**业务指标（`F1`/`F2`/`D1`/`D3`/`D4`）用例直接或经辅助函数调用 `capture_ui_checkpoint(...)`（同时在生成 `--metric UI` 时复检既有业务套件不含 `capture_ui_checkpoint`）。
   - 独立 `UI` 套件（`--metric UI`）的每条用例**必须**调用 `capture_ui_checkpoint(...)`（直接或经同文件/套件辅助函数），且在 `benchmark_gold.py validate` 阶段**仅 `--metric UI` 开启 `GOLD_CAPTURE_UI_REF=1`** 将捕获写入 `ui_checks.json` 与 `evidence/ui/<check_id>/`。
-  - 已构建的历史 v2 Gold（`ui_checks.json` 检查点归属 `F1`/`F2` 等业务指标）在 `MetricGold` 加载、B 回放、verify/report 中保持 100% 向后兼容。
+  - 已构建的历史 v2 Gold（`ui_checks.json` 检查点归属 `F1`/`F2` 等业务指标）在 `MetricGold` 加载、B 回放、`harness.py test`/`blackbox run`/`verify`/`report` 中保持 100% 向后兼容。
 - **禁止硬编码 `state_changed=True`**：向 `capture_ui_checkpoint(...)` 传入字面量 `state_changed=True`（或恒真局部常量别名）会被直接拒收，防止绕过 `U1` 真实前后 AX 状态比对；须传入 `before_ax` 与 `ax_snapshot` 由评测引擎比对（或传入基于真实状态比较的动态布尔表达式，或在确属非 AX 可见变化如画布渲染/音频反馈时传入具体非空 `state_change_reason`；显式无变化检查允许传 `state_changed=False`）。
 - **禁止无轮询的单次 AX 断言（封堵轮询后单次查询漏洞）**：直接断言单次 `ax.find(...)` / `ax.find_text_elements(...)` / `ax.get(...)` 或同文件单层无内部轮询的 AX 查询 helper（如 `def table_titles(ax): return [n.name for n in ax.find(...)]`），以及在轮询包装外将其赋给变量后直接 `assert`（例如 `nodes = ax.find(...); assert nodes` 或 `titles = table_titles(ax); assert titles`），**即使同一测试函数前方已调用过 `eventually(...)` / `wait_until(...)` / `ax.wait_for(...)` 也会被直接拒收**，彻底杜绝“先轮询 CLI 写盘再单次 `ax.find`”因 UI 刷新延迟触发的假阴性；须改用 `ax.wait_for(...)`（支持 `role`/`name`/`name_contains`/`value`/`enabled`）或 `testkit` 提供的 `wait_until(predicate, *, timeout=8.0, interval=0.25, max_attempts=None, desc="condition", ignore_exceptions=())`（及别名 `eventually` / 含 `sleep` 的 `while` 或 `for` 轮询循环）。
 - **`F2`/`F1`/`D1`/`UI` GUI 覆盖门禁、整包 `UI` 门禁与 `D3` 占比提示**：
@@ -317,23 +317,24 @@ B 在项目根目录维护 `data-interfaces.json`（由 `readiness.py` 与 `benc
 - **`D3`（数据完整性与关系）**：校验唯一性约束、引用完整性、删除级联、取消或失败时的原子性，以及无关记录未被误改。
 - **`D4`（外部数据传输正确性）**：比较导入、导出、剪贴板、拖放等外部数据传输前后的内容正确性（URL Handler 等非数据传输型外部系统交互归入 `F1`）；数据准备、文件解析与比较方式、通过条件及工具不可用时的上报要求，见 [D4 的指标说明](d4-metric.md)。
 - **跨实现数据读取与接口契约**：
-  - 生成 `D1`/`D3` 的 Gold 与测试程序时，必须通过软件公开提供的可编程数据访问接口读取已有记录、字段值和对象关系；在 `B` 上实际读取并核实 Gold 预期，测试时调用当前被测 App 的接口对实际数据执行断言（业务实体口径沿用 [验证记录](contracts.md#验证记录) 的 `entity_model`）。该接口连同全部公开的写/设置/导入/导出入口均须在项目根目录 `data-interfaces.json` 与 `README.md` 精确声明（作为公开交付契约，并在冻结导出 Gold 时锚定进 `benchmark_gold/data-interfaces.json`）。
+  - 生成 `D1`/`D3` 的 Gold 与测试程序时，必须通过软件公开提供的可编程数据访问接口读取已有记录、字段值和对象关系；在 `B` 上实际读取并核实 Gold 预期，测试时调用当前被测 App 的接口对实际数据执行断言（`B` 与 `C` 的底层存储结构可不同，但业务实体口径须一致，实体模型可沿用 [验证记录](contracts.md#验证记录) 定义）。该接口连同全部公开的写/设置/导入/导出入口均须在项目根目录 `data-interfaces.json` 与 `README.md` 精确声明（作为 `B → C` 复刻须一致实现的公开契约，并在冻结导出 Gold 时锚定进 `benchmark_gold/data-interfaces.json`）。
+  - **原版 `A` 跨实现抽检边界**：当闭源原版 `A` 本身未提供可编程数据访问接口时，对 `A` 执行可选跨实现抽检（`--candidate "$APP_A"`）在依赖该接口的 `D1`/`D3` 用例上不适用（或仅能以公开导出/文档化工作文件辅助抽检），不影响 `B` 的 Ground Truth 地位与 `B → C` 评测。
   - **`D4` 读取口径**：直接解析真实外部文件、剪贴板或拖放两端内容进行比较；接收端没有独立文件时，按 [D4 的指标说明](d4-metric.md) 通过应用的可编程数据访问接口读取实际接收内容。
 - **持久化存储读取边界**：用于数据验证的可编程数据访问接口必须实际查询持久化存储（数据库或磁盘工作文件/文档包等）中的已提交记录、字段值和对象关系，不得仅返回进程内对象、界面状态或 ORM／应用层业务缓存。使用前须确认接口的实际读取路径；对于存在应用层缓存的接口，须使用能够从持久化存储重新加载数据的调用方式，以已提交的落盘数据作为断言依据。数据库引擎或操作系统自身的正常底层缓存不属于此处排除的应用层缓存。
 
 ### D1/D3 反“水测试”红线
 
-以下场景按 B 的实际能力选取，不得为测试新增业务规则。为防止用纯无头 CLI 或浅层参数报错凑数掩盖真实持久化与数据完整性缺陷，编写与评审 `D1`/`D3` 用例时必须遵守以下硬红线：
+为防止用纯无头 CLI 或浅层参数报错凑数掩盖真实持久化与数据完整性缺陷，编写与评审 `D1`/`D3` 用例时必须遵守以下硬红线：
 
 - **`D1`（持久化与恢复）红线**：
   - **GUI 应用严禁 100% 纯无头 CLI 假装重启恢复**：必须包含真实 GUI 操作写入 → 退出并重开 App → 核验持久化存储与重启后界面状态的完整闭环（默认受 `D1` GUI 覆盖门禁约束：GUI 应用须至少 1 条且总用例 `>= 4` 时至少 25% 为 GUI 用例）。
-  - **必测含重音/变音符号的 Unicode NFC 文本**：必须覆盖带重音或变音符号的 NFC 文本（如 `Café`、`naïve` 等；按 B 的公开文本语义比较），核验写入落盘与重开后的文本语义和规范化行为一致，不能为满足测试擅自改变 B 原有的 Unicode 处理规则。
+  - **必测含重音/变音符号的 Unicode NFC 文本**：必须覆盖带重音或变音符号的 NFC 文本（如 `Café`、`naïve`、`résumé`、`Über` 等），核验写入落盘与重开后仍保持规范 NFC 语义，防止写入阶段偷偷转为 NFD 导致跨实现检索或字节比对失效。
   - **附件持久化必须使用真实二进制文件**：涉及附件、文档或富媒体持久化时，必须使用含合法文件头与二进制负载的真实二进制文件（如真 PDF、真实 PNG/JPEG 图片），**严禁以 `.txt` 冒充 PDF 等富媒体附件**，并在重开后核验文件完整可读与内容一致。
   - **设置持久化须覆盖实际 GUI 切换写入的真实键名**：须通过真实 GUI 控件切换设置项，退出重开后对照 `data-interfaces.json` 中 `settings_keys` 声明的真实键名核验落盘值与界面状态，不得仅靠 CLI 写入孤立键名替代。
 - **`D3`（数据完整性与关系）红线**：
   - **严禁仅测无头 CLI 非法参数报错**：CLI 参数格式校验不能充当数据完整性评测的主体，须在 `execution_coverage["D3"]` 关注 GUI 与 CLI 覆盖配比。
   - **须覆盖真实 GUI 取消弹窗 / 中途关闭 / 失败回滚的原子性**：操作对话框、编辑表单或删除确认流程中点击取消、中途关闭或触发失败时，持久化存储与关联表不得残留半写入记录或脏外键。
-  - **须覆盖 B 实际支持的级联/解绑、引用完整性、唯一性冲突及无关记录不变性**：删除父级或被引用实体时核验预期级联/解绑行为，唯一性冲突拒绝写入时不破坏既有数据，并显式断言未参与操作的无关记录保持原值不变。
+  - **须覆盖跨实体级联删除与引用完整性、唯一性冲突及无关记录不变性**：删除父级或被引用实体时核验预期级联/解绑行为，唯一性冲突拒绝写入时不破坏既有数据，并显式断言未参与操作的无关记录保持原值不变。
 
 ## UI 检查契约（`ui_checks.json`：S1 / U1 / U2）
 
@@ -415,7 +416,7 @@ B 在项目根目录维护 `data-interfaces.json`（由 `readiness.py` 与 `benc
      - 交互响应检查点（测 `U1`）：先采集 `before_ax = dump_ax_snapshot(pid)` → 执行 **1 步**目标交互并计时 → 用 `wait_until(...)` / `ax.wait_for(...)` 等待反馈稳定并计算 `response_ms` → 采集 `after_ax = dump_ax_snapshot(pid)` 与窗口截图；若变化确属 AX 不可见（如纯画布/音视频渲染），须额外提供具体非空的 `state_change_reason`。
   4. **调用 `capture_ui_checkpoint(...)`**：每个检查点使用全局唯一 `check_id`（严禁跨用例复用同一 `check_id`），用例 ID 推荐采用 `UI_<VIEW_OR_INTERACTION>` 命名。
 - **两条采集路径（产物完全一致）**：
-  1. **独立 `UI` 套件运行时 fixture 自动采证（推荐）**：在 `suites/UI/` 的 pytest 用例中调用 `capture_ui_checkpoint(check_id, *, ax_snapshot=..., before_ax=..., screenshots=..., response_ms=..., window_ms=None, capture_status="ok", label="", state_changed=None, state_change_reason=None, business_predicates=None)`。**`window_ms` 默认为 `None`**——仅当提供响应时延或状态转换字段（`response_ms`、`before_ax`、`state_changed` 或 `state_change_reason`）时才启用 U1（提供时延/转换字段但省略 `window_ms` 时默认按 `2000` ms 窗口计算；缺少这些字段的静态 S1/U2 检查点保持 `u1.status = "not_applicable"`，避免静态回放误败）。在 `benchmark_gold.py validate --metric UI` 阶段（仅 `--metric UI` 启用 `GOLD_CAPTURE_UI_REF=1`，对象为 `reference_b`），系统拒绝 `capture_status != "ok"` 的残缺采集，自动提取 `S1` `semantic_v2` 断言、复制参考 AX/PNG 到 `evidence/ui/<check_id>/`、合并写入 `ui_checks.json`（`metric: "UI"`）并原子封存 `manifest.json`（同时将 `UI` 用例执行日志落盘至 `evidence/UI_suite/<case_id>/`）；在 `harness.py replay` 阶段（对象仍为锁定 B），运行采集仅快速落盘 `ax.json`、可选 `before_ax.json`、窗口截图与 `capture.json`（不在单用例超时预算内重复解析 Gold 或内联计算 U2），运行结束时由 `metric_runner` 统一计算权威 `S1`/`U1`/`U2` 汇总写入 `harness_run.json`（不自动触发业务断言失败，且定量评分不决定 CLI 退出码）。
+  1. **独立 `UI` 套件运行时 fixture 自动采证（推荐）**：在 `suites/UI/` 的 pytest 用例中调用 `capture_ui_checkpoint(check_id, *, ax_snapshot=..., before_ax=..., screenshots=..., response_ms=..., window_ms=None, capture_status="ok", label="", state_changed=None, state_change_reason=None, business_predicates=None)`。**`window_ms` 默认为 `None`**——仅当提供响应时延或状态转换字段（`response_ms`、`before_ax`、`state_changed` 或 `state_change_reason`）时才启用 U1（提供时延/转换字段但省略 `window_ms` 时默认按 `2000` ms 窗口计算；缺少这些字段的静态 S1/U2 检查点保持 `u1.status = "not_applicable"`，避免静态回放误败）。在 `benchmark_gold.py validate --metric UI` 阶段（仅 `--metric UI` 启用 `GOLD_CAPTURE_UI_REF=1`，对象为 `reference_b`），系统拒绝 `capture_status != "ok"` 的残缺采集，自动提取 `S1` `semantic_v2` 断言、复制参考 AX/PNG 到 `evidence/ui/<check_id>/`、合并写入 `ui_checks.json`（`metric: "UI"`）并原子封存 `manifest.json`（同时将 `UI` 用例执行日志落盘至 `evidence/UI_suite/<case_id>/`）；在 `harness.py replay`（锁定 B）或 `harness.py test` / `harness.py blackbox run`（候选 C）阶段，运行采集仅快速落盘 `ax.json`、可选 `before_ax.json`、窗口截图与 `capture.json`（不在单用例超时预算内重复解析 Gold 或内联计算 U2），运行结束时由 `metric_runner` 统一计算权威 `S1`/`U1`/`U2` 汇总写入 `harness_run.json`（不自动触发业务断言失败，且定量评分不决定 CLI 退出码）。
   2. **显式导入 CLI**：使用 `benchmark_gold.py ui-checks PROJECT DOCUMENT [--merge|--replace] [--metric M] [--reference APP_B]` 将预先从 `reference_b` 采集的 AX JSON 与窗口 PNG 导入 `ui_checks.json` 与 `evidence/ui/<check_id>/`。CLI 默认按 `check_id` 合并（等价 `--merge`，保留既有自动采证）；传 `--replace`（或 JSON `"merge": false`）仅替换非冻结检查点（配合 `--metric UI` 限定该指标），已冻结指标的检查点始终按既有归属自动保留不可覆盖或移除；一旦任一指标冻结，全局 `normalization` 与 `u2` 配置亦锁定不可修改。`generate` 删除或重命名用例时同步清理对应失效 UI 检查点。
 - **三项 UI 指标契约摘要**（完整实现见内嵌的 `benchmark_harness/ui_scoring.py`）：
   - **`s1`（`schema_version: 2`，`mode: "semantic_v2"`）**：由 `benchmark_harness.ui_scoring.extract_s1_assertions` 提取，跳过菜单栏、窗口 chrome、布局容器、`AXColumn` 与**所有被动 `AXStaticText`（包括 WKWebView DOM 文本节点即使附带 `AXShowMenu`/`AXPress`/`AXScrollToVisible` 动作也绝不误判为交互控件）**，**绝不生成 `identifier`**；提取无名 `window`/`dialog` 宏观面、按宏观作用域归组的命名交互控件（`min_count` + `enabled`）、无名主交互组件与各 `list` 的语义 `item_count`，并使用 `manifest["brand_tokens"]`、内置随机存储键/UUID 规则及 `manifest["normalization"]["dynamic_text"]` 对品牌名与动态文本做脱敏归一。v2 校验严格**禁止在 `selector`（含嵌套 `ancestor`）及 `attributes` 中包含 `identifier`**，强制校验 `role_group` 属于 14 组 `ROLE_GROUPS`；且 `s1.status == "applicable"` 时 `assertions` 必须非空（自动提取为空时自动标为 `status: "not_applicable"`，手动导入空 `assertions` 标 `applicable` 直接拒收）。
@@ -469,4 +470,4 @@ def test_ui_create_collection_view(launch_app, ax, dump_ax_snapshot, fresh_work_
     raise NotImplementedError("实现并在 reference_b 上实际验证通过后再提交")
 ```
 
-- **禁止耦合私有实现**：测试不得导入 B 的私有代码、硬编码私有 AXIdentifier 或开发机内部路径。公开可编程数据接口须在根目录 README 和 data-interfaces.json 中明确交付，套件所需样例与帮助代码通过 files 一并封装。
+- **禁止耦合私有实现**：测试不得导入 B 的私有代码、硬编码私有 AXIdentifier 或开发机内部路径。公开可编程数据接口须在根目录 README 和 data-interfaces.json 中明确交付，套件所需样例与帮助代码通过 files 一并封装。若候选 `C` 交互布局不同，可在 `harness.py test` 或 `harness.py blackbox run` 中通过 `--tests DIR` 指定对应候选的测试实现目录（`<DIR>/<METRIC>/tests/...`，节点名与用例一致），运行记录自动保存实际测试文件摘要。

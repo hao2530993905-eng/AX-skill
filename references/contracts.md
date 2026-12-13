@@ -54,6 +54,7 @@
   "schema_version": 1,
   "capabilities": [{
     "id": "edit_body",
+    "kind": "feature",
     "description": "编辑正文并保存重开",
     "status": "verified",
     "included": true,
@@ -65,6 +66,8 @@
 ```
 
 `status` 为 `verified/unverified/unsupported/defect`；纳入项必须 verified。未纳入项 `included: false` 且填写 `reason`，保留调查证据和后续处置。可以加 evidence、issues 等业务信息字段。清单是覆盖范围，不是证明操作已完成的替代物。
+
+每个独立功能和连续工作流各列一项，分别写 `kind: "feature"` 和 `kind: "workflow"`。已纳入项按真实范围写入 `project_binding.scope.feature_ids` 和 `workflow_ids`，不按用例数量推算。旧清单无 kind 时，F2 标记计入工作流，含其他指标的项计入功能。旧 Gold 若提示绑定变化，按 [Gold 流程](benchmark-gold.md) 使用 `reset-reference` 归档后重绑。
 
 ## 验证记录
 

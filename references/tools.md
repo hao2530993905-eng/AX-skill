@@ -18,7 +18,7 @@
 | 图像测量/差异 | scripts/visual_diff.py、common.py | 直接复用原图像实现和 common.py；命令适配为 B 截图诊断，移除旧 A/B AX 对齐入口 |
 | D4 安装工具 | scripts/install_d4_tools.sh | 复用原安装流程和解析包清单；改为独立状态目录，移除旧项目绑定命令 |
 
-`benchmark_gold.py` 直接复制原 Skill 脚本，仅替换现成 B 的上下文与门禁，保留原 CLI、生成、验证、UI 合并、状态与版本逻辑；`harness.py` 为原回放工具的 B 适配入口。`readiness.py run-data-checks` 通过 `data_validation.py` 调用登记 B 的公开接口并验证业务记录、字段和关系。`readiness.py`、`contracts.py`、`ax_audit.py` 补充现成 B 的契约、证据绑定和 AX 风险检查。旧 A→B 复刻阶段不作为此项目的前提。
+`benchmark_gold.py` 直接复制原 Skill 脚本，仅替换现成 B 的上下文与门禁，保留原 CLI、生成、验证、UI 合并、状态与版本逻辑；`harness.py` 保留原评测命令并增加锁定 B 的 `replay`。`readiness.py run-data-checks` 通过 `data_validation.py` 调用登记 B 的公开接口并验证业务记录、字段和关系。`readiness.py`、`contracts.py`、`ax_audit.py` 补充现成 B 的契约、证据绑定和 AX 风险检查。旧 A→B 复刻阶段不作为此项目的前提。
 
 ## 环境与原生 AX
 
@@ -45,9 +45,9 @@ python3 "$SKILL_DIR/scripts/harness.py" verify "$RUN_DIR"
 python3 "$SKILL_DIR/scripts/harness.py" report "$RUN_DIR"
 ```
 
-`validate` 是原引擎在 B 上的逐例真实执行与 Gold 采集；`replay` 使用相同引擎汇总回放已验证/冻结用例，应用路径从项目锁定 B 自动读取。入口不接受替换被测应用的参数。`RUN_DIR` 取本轮输出中的 run。
+`validate` 是原引擎在 B 上的逐例真实执行与 Gold 采集；`replay` 使用相同引擎汇总回放已验证/冻结用例，应用路径从项目锁定 B 自动读取。`replay` 不接受替换被测应用的参数。`RUN_DIR` 取本轮输出中的 run。
 
-原工具内部保留 v2 的 candidate/reference_b 等通用 JSON 字段，这是文件格式兼容；本 Skill 的公开入口始终绑定 B。原 Skill 的内部 CLI 仅作为执行库复用，不作为额外工作阶段。
+`package_tests.py PROJECT DESTINATION` 生成[独立测试包](benchmark-gold.md#生成软件-c-的统一测试入口)。`harness.py test` 与 `harness.py blackbox run` 共用统一的 v2 分指标执行引擎，评测外部复刻版 **`C`** 时务必显式传 `--candidate "$CANDIDATE_APP"`。项目内与独立评测命令见[评测与报告](evaluation.md)。
 
 ## 图像工具
 

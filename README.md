@@ -1,6 +1,6 @@
 # 软件 AX 与接口完善 Skill
 
-对现成开源 macOS 软件 **B** 做可测性改造：调查实际能力，完善 AX 与公开数据接口，验证并锁版，然后生成 F1/F2/D1/D3/D4 与 S1/U1/U2 的测试和 Gold。**软件修缮验收与 B 上真实测试回放分别通过并交付证据后结束**。这些测试程序用于后续对复刻软件 C 的测试。允许探索原软件的 AX 信息。测试与 Gold 在 B 上生成并验证。
+对现成开源 macOS 软件 **B** 做可测性改造：调查实际能力，完善 AX 与公开数据接口，验证并锁版，然后生成 F1/F2/D1/D3/D4 与 S1/U1/U2 的测试和 Gold。**软件修缮验收与 B 上真实测试回放分别通过并交付证据后结束**。随测试程序交付统一入口，按需评测候选软件 C。允许探索原软件的 AX 信息。测试与 Gold 在 B 上生成并验证。
 
 只要应用存在持久化业务数据，无论原版 `A` 是否暴露此类接口，修缮后的 `B` 都必须提供公开的可编程数据访问接口，从持久化存储（数据库或磁盘文件等，排除内存/应用层缓存）读取已有记录、字段值和对象关系，并同步覆盖所有公开的写操作、设置（`settings`）、导出（`export`）与导入（`import`）CLI/API 入口，在项目根目录 `README.md` 写明调用方式。原版已有可调用接口时，复刻其接口与数据访问语义。否则在 `B` 中自行实现。详见 [数据接口的实现与验证](references/data.md)。
 
@@ -30,6 +30,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 - `readiness.py`：校验契约与验证证据，绑定源码、构建和文件摘要；锁版过期时拒绝生产正式 Gold。
 - `benchmark_gold.py` 和 [Benchmark Gold reference](references/benchmark-gold.md)：直接复制原 Skill，仅适配现成 B 的配置与锁版门禁；保留原 plan/generate/validate/ui-checks/run/check/status/reset-reference/freeze/export 流程、用例格式和 testkit。
 - `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
+- `package_tests.py PROJECT DESTINATION` 生成[独立测试包](references/benchmark-gold.md#生成软件-c-的统一测试入口)。在包根目录运行 `python3 run_tests.py --candidate "/Applications/C.app"`。已验证但未冻结时追加 `--allow-validated`。`harness.py test` 和 `harness.py blackbox run` 的用法见[评测与报告](references/evaluation.md)。
 - 原 Skill 工具：AX/键鼠、截图、进程隔离、pytest、Gold、S1/U1/U2、报告器，以及补入的 `visual_diff.py`、`install_d4_tools.sh`；具体用法见 [工具清单](references/tools.md)。
 - [AX/CUA 工具](references/ax-cua-tools.md)：原生 AX、Computer Use 插件或宿主 UI 工具、前后截图取证及正式 pytest 操作路径；原 `bootstrap.py` 已直接内嵌。
 
@@ -49,6 +50,6 @@ LPIPS 是可选依赖，完整三指标 U2 可安装 `.[visual]`；缺失时报�
 
 ## 来源与许可
 
-基于 MIT 许可的 `replicate-macos-app` 派生。保留其可复用工具及原始版权，来源文件摘要与适配说明见 [UPSTREAM.json](UPSTREAM.json)，许可见 [LICENSE](LICENSE)。原有 A→B 复刻编排和外部应用评测入口不作为本 Skill 的工作流程；工具均直接用于现成 B 的调查、改造验证、测试生产与回放。无需原 Skill 安装目录。
+基于 MIT 许可的 `replicate-macos-app` 派生。保留其可复用工具及原始版权，来源文件摘要与适配说明见 [UPSTREAM.json](UPSTREAM.json)，许可见 [LICENSE](LICENSE)。保留原版候选应用评测入口，B 的调查、改造和验证使用本 Skill 的工作流。无需原 Skill 安装目录。
 
 默认五套业务指标数量为 250/80/150/150/40，另有独立 UI 套件 10 条，共 680 条；按原规则可用有具体理由的自定义数量。业务用例不采集 UI 检查点；UI 套件共同承载 S1/U1/U2。无适用能力的指标必须如实说明并交付部分包，不得以填充用例凑成完整结果。

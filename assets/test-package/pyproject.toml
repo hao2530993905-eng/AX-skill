@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "benchmark-harness"
+version = "0.2.0"
+description = "macOS 复刻应用的 v2 分指标 Benchmark Gold 与黑盒评测"
+requires-python = ">=3.9"
+readme = "README.md"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.optional-dependencies]
+blackbox = [
+    "pytest>=8.3,<10",
+    "pytest-check>=2.4",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "pyobjc>=10.0; sys_platform == 'darwin'",
+]
+visual = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "lpips>=0.1.4",
+]
+
+[project.scripts]
+harness = "benchmark_harness.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["scripts/benchmark_harness"]

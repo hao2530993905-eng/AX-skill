@@ -3,6 +3,7 @@
 This validates the Skill's pipeline, not any office application's business behavior.
 """
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -158,6 +159,27 @@ def test_generate_validate_and_replay_on_b_preserves_partial_package(project):
     cli("harness.py", "replay", project, success=False)
 
 
+def test_gold_scope_uses_included_features_and_workflows(project):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    binding = read_json(project / "benchmark_gold/manifest.json")["project_binding"]
+    assert binding["scope"] == {"feature_ids": ["body"], "workflow_ids": ["body"]}
+
+
+@pytest.mark.parametrize("metric,minimum", [("F1", 9), ("F2", 4), ("D1", 70), ("D3", 70)])
+def test_scope_applies_upstream_minimums(metric, minimum):
+    caps = {f"feature{i}": {"kind": "feature", "metrics": ["F1"]} for i in range(10)}
+    caps.update({f"flow{i}": {"kind": "workflow", "metrics": ["F2"]} for i in range(5)})
+    reason = "Synthetic test fixture with a limited set of independent user operations."
+    with pytest.raises(HarnessError, match=metric):
+        metric_gold.validate_minimums(
+            {**metric_gold.DEFAULT_MINIMUMS, metric: minimum}, reason,
+            per_metric_reasons={metric: reason} if metric.startswith("F") else {},
+            project_binding={"scope": readiness.gold_scope(caps)}, enforce_floors=True,
+        )
+
+
 def test_single_validated_metric_replays_on_b_without_freeze(project):
     make_inputs(project)
     cli("readiness.py", "lock", project)
@@ -166,6 +188,38 @@ def test_single_validated_metric_replays_on_b_without_freeze(project):
     replay = cli("harness.py", "replay", project)
     assert replay["business"]["status"] == "passed"
     assert replay["candidate_relation"]["reference_b"] is True
+
+
+def test_external_candidate_and_standalone_package(project, tmp_path):
+    make_inputs(project)
+    cli("readiness.py", "lock", project)
+    cli("benchmark_gold.py", "generate", project, project / "inputs/F1.json", "--metric", "F1")
+    cli("benchmark_gold.py", "validate", project, "--metric", "F1")
+    cli("harness.py", "gold-check", project)
+    reference = Path(readiness.config(project)["reference"])
+    candidate = shutil.copytree(reference, tmp_path / "Candidate C.app")
+    (candidate / "Contents/build.txt").write_text("candidate")
+    args = ["--candidate", candidate, "--case", "F1_CREATE"]
+    cli("harness.py", "test", "--project", project, *args, success=False)
+    run = cli("harness.py", "test", "--project", project, *args, "--allow-validated")
+    assert run["candidate_source"] == "explicit_candidate"
+    assert run["candidate_relation"]["reference_b"] is False
+    cli("benchmark_gold.py", "freeze", project, "--metric", "F1")
+    bundle = tmp_path / "Test Package"
+    cli("package_tests.py", project, bundle)
+    reference.rename(reference.with_suffix(".unavailable"))
+    gold = bundle / "benchmark_gold"
+    run = cli(bundle / "run_tests.py", *args)
+    assert run["business"]["status"] == "passed"
+    assert Path(run["run"]).parent == bundle / "results"
+    assert (Path(run["run"]) / "report.html").is_file()
+    entry = bundle / "scripts/harness.py"
+    assert cli(entry, "verify", run["run"])["integrity"] == "ok"
+    cli("harness.py", "blackbox", "plan", "--gold", gold, "--inspect-draft")
+    results = bundle / "candidate.json"
+    cli("harness.py", "blackbox", "run", "--gold", gold, *args, "--output", bundle / "runs",
+        "--results", results)
+    assert read_json(results)["business"]["status"] == "passed"
 
 
 def test_original_plan_status_and_diagnostic_run_are_reused_on_b(project):
