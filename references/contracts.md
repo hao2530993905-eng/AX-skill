@@ -1,6 +1,6 @@
 # 项目文件格式
 
-这些文件由执行模型依据目标 B 的实际探测与验证填写。下面是格式示例，不是目标软件的现成证据。源码根目录的 README 和数据契约应与工作目录副本一致。
+文件按目标 B 的实际探测与验证填写。以下为格式示例，调用说明与契约的维护见[数据接口](data.md)。
 
 ```text
 <project>/
@@ -8,7 +8,7 @@
   .ax-skill/reference-lock.json    # lock 生成；不可手工伪造
   contracts/ax-contract.json
   data-interfaces.json
-  public-contract.md              # 公开调用说明、AX 规则与版本要求
+  public-contract.md              # 公开调用说明的引用、AX 规则与版本要求
   testability/inventory.json
   testability/verification.json
   testability/data-results.json   # run-data-checks 采集的公开查询结果

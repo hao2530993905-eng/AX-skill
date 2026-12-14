@@ -2,9 +2,7 @@
 
 对现成开源 macOS 软件 **B** 做可测性改造：调查实际能力，完善 AX 与公开数据接口，验证并锁版，然后生成 F1/F2/D1/D3/D4 与 S1/U1/U2 的测试和 Gold。**软件修缮验收与 B 上真实测试回放分别通过并交付证据后结束**。随测试程序交付统一入口，按需评测候选软件 C。允许探索原软件的 AX 信息。测试与 Gold 在 B 上生成并验证。
 
-只要应用存在持久化业务数据，无论原版 `A` 是否暴露此类接口，修缮后的 `B` 都必须提供公开的可编程数据访问接口，从持久化存储（数据库或磁盘文件等，排除内存/应用层缓存）读取已有记录、字段值和对象关系，并同步覆盖所有公开的写操作、设置（`settings`）、导出（`export`）与导入（`import`）CLI/API 入口，在项目根目录 `README.md` 写明调用方式。原版已有可调用接口时，复刻其接口与数据访问语义。否则在 `B` 中自行实现。详见 [数据接口的实现与验证](references/data.md)。
-
-默认只构建、验证和交付 macOS 原生 `arm64` 版本，保留该目标上的业务行为、系统兼容性、字体等随包资源和其他发行规格。修缮期间[按改动影响安排构建与验证](SKILL.md#按改动影响安排构建与验证)，稳定后集中完成正式验收。
+修缮要求见 [AX](references/ax.md)、[数据接口](references/data.md) 和 [构建与验证](SKILL.md#按改动影响安排构建与验证)。
 
 入口是 [SKILL.md](SKILL.md)。适用原生、Electron、WebView 和自绘界面；数据可以存储在数据库、文档文件或文档包中。
 
@@ -26,7 +24,7 @@ git clone https://github.com/hao2530993905-eng/AX-skill.git \
 - [指标与测试程序](references/metrics-and-test-programs.md)：八项指标分别验证什么，pytest 测试的结构、实际代码示例和通过条件。
 - [AX 与数据接口定义](references/ax-and-data-interfaces.md)：两种接口各自暴露什么、如何使用、持久化与未保存状态的区别。
 - 可测性调查、AX 改造、持久化接口、回归验证及测试交付流程。
-- [两轮 AX 复核](references/ax-review.md)由 AI 直接对照截图与 AX 树检查覆盖和命名，再检查运行时角色、属性和动作。无需人工审批。
+- [AI 亲自复核与逐轮缩小范围](references/ax-review.md)
 - `readiness.py`：校验契约与验证证据，绑定源码、构建和文件摘要；锁版过期时拒绝生产正式 Gold。
 - `benchmark_gold.py` 和 [Benchmark Gold reference](references/benchmark-gold.md)：直接复制原 Skill，仅适配现成 B 的配置与锁版门禁；保留原 plan/generate/validate/ui-checks/run/check/status/reset-reference/freeze/export 流程、用例格式和 testkit。
 - `harness.py replay PROJECT`：从项目锁版读取 B 路径，在 B 上隔离回放已验证测试，并输出 UI 结果和 HTML 报告。
@@ -46,7 +44,7 @@ python3 -m venv .venv
 
 LPIPS 是可选依赖，完整三指标 U2 可安装 `.[visual]`；缺失时报告须说明实际使用指标。D4 根据文件类型增加真实解析器，不能把导出成功提示当作内容正确性。
 
-自检验证的是本 Skill 的工具与门槛，不代表 WordCraft、GridCraft 或 DeckCraft 已经完成改造。目标软件的实际测试、Gold 和证据在调用本 Skill 的具体项目中生成。
+自检仅验证本 Skill 的工具与门槛。目标软件的实际测试、Gold 和证据在具体项目中生成。
 
 ## 来源与许可
 
