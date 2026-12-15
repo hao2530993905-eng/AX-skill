@@ -18,7 +18,7 @@
 | 图像测量/差异 | scripts/visual_diff.py、common.py | 直接复用原图像实现和 common.py；命令适配为 B 截图诊断，移除旧 A/B AX 对齐入口 |
 | D4 安装工具 | scripts/install_d4_tools.sh | 复用原安装流程和解析包清单；改为独立状态目录，移除旧项目绑定命令 |
 
-`benchmark_gold.py` 直接复制原 Skill 脚本，仅替换现成 B 的上下文与门禁，保留原 CLI、生成、验证、UI 合并、状态与版本逻辑；`harness.py` 保留原评测命令并增加锁定 B 的 `replay`。`readiness.py run-data-checks` 通过 `data_validation.py` 调用登记 B 的公开接口并验证业务记录、字段和关系。`readiness.py` 和 `contracts.py` 核对契约与证据绑定。AX 质量按[两轮 AX 复核](ax-review.md)由 AI 直接判断。旧 A→B 复刻阶段不作为此项目的前提。
+`benchmark_gold.py` 直接复制原 Skill 脚本，仅替换现成 B 的上下文与门禁，保留原 CLI、生成、验证、UI 合并、状态与版本逻辑；`harness.py` 保留原评测命令并增加锁定 B 的 `replay`。`readiness.py run-data-checks` 通过 `data_validation.py` 调用登记 B 的公开接口并验证业务记录、字段和关系。`readiness.py` 和 `contracts.py` 核对契约与证据绑定。AX 质量按[AX 复核](ax-review.md)由 AI 直接判断。旧 A→B 复刻阶段不作为此项目的前提。
 
 ## 环境与原生 AX
 

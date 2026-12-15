@@ -13,7 +13,7 @@ description: 完善现成开源 macOS 软件 B 的 AX 与公开数据接口，�
 
 软件修缮依据目标软件的实际功能全面开展，独立于测试选例。用户指定的测试数量只约束测试程序数量。
 
-按 [AX 规范](references/ax.md) 完善实际界面。有持久化业务数据的 B 必须实现[公开数据接口](references/data.md)，并交付 `data-interfaces.json`。
+按 [AX 规范](references/ax.md) 优先让交互控件用途明确、可定位、可操作，能读取必要状态。有持久化业务数据的 B 必须实现[公开数据接口](references/data.md)，并交付 `data-interfaces.json`。
 
 完成修缮验收后，再按用户约定的数量和指标生成正式测试。
 
